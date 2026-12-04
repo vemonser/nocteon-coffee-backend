@@ -200,7 +200,7 @@ public class OrderService {
                         }
                 }
 
-                cartItemRepository.deleteByCartId(cart.getId());
+                cart.getItems().clear();
 
                 // Mark the cart as converted and link it to the new order.
                 // The cart row is preserved (not deleted) so staff can trace

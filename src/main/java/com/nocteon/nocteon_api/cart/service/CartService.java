@@ -106,7 +106,7 @@ public class CartService {
         ProductVariant variant = item.getProductVariant();
 
         if (quantity <= 0) {
-            cartItemRepository.delete(item);
+            cart.getItems().remove(item);
         } else {
             int delta = quantity - item.getQuantity();
             if (delta > 0) {
@@ -135,7 +135,7 @@ public class CartService {
             throw new CartItemNotFoundException();
         }
 
-        cartItemRepository.delete(item);
+        cart.getItems().remove(item);
 
         cart.setLastActivityAt(java.time.Instant.now());
         cartRepository.save(cart);
@@ -146,7 +146,7 @@ public class CartService {
     @Transactional
     public void clearCart(Long userId) {
         Cart cart = getOrCreateCart(userId);
-        cartItemRepository.deleteByCartId(cart.getId());
+        cart.getItems().clear();
         cart.setLastActivityAt(java.time.Instant.now());
         cartRepository.save(cart);
     }
