@@ -285,7 +285,7 @@ class CheckoutStockBehaviourTest {
             Cart cart = cartWithVariant(1L, 1);
             checkout(principal(1L), cart);
 
-            verify(cartItemRepository).deleteByCartId(cart.getId());
+            assertThat(cart.getItems()).isEmpty();
         }
 
         private Void raceAttempt(UserPrincipal buyer, CountDownLatch ready, CountDownLatch go,
