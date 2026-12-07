@@ -40,6 +40,7 @@ import com.nocteon.nocteon_api.payment.repository.PaymentRepository;
 import com.nocteon.nocteon_api.product.entity.ProductVariant;
 import com.nocteon.nocteon_api.product.repository.ProductVariantRepository;
 import com.nocteon.nocteon_api.product.service.InventoryMovementService;
+import com.nocteon.nocteon_api.promoCode.service.PromoCodeService;
 
 import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
@@ -69,6 +70,7 @@ public class PaymentService {
     private final InventoryMovementService inventoryService;
     private final ApplicationEventPublisher eventPublisher;
     private final AuditLogService auditLogService;
+    private final PromoCodeService promoCodeService;
 
     @Transactional
     public String initiatePayment(Order order, String firstName,
@@ -207,6 +209,10 @@ public class PaymentService {
                         + "Payment marked FAILED, stock left untouched.",
                         order.getId(), order.getStatus());
             }
+            // BR-035: the order will never be paid, so its promo redemption must
+            // stop counting against the caps. Idempotent: the sweep may have
+            // released it already.
+            promoCodeService.releaseRedemption(order.getId());
         }
 
         if (payment.getStatus() == com.nocteon.nocteon_api.payment.enums.PaymentStatus.FAILED) {

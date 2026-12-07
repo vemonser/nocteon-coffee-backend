@@ -83,7 +83,7 @@ class LatePaymentCaptureBehaviourTest {
     void setUp() {
         paymentService = new PaymentService(
                 new RestTemplate(), paymentRepository, orderRepository, variantRepository,
-                inventoryService, events::add, auditLogService);
+                inventoryService, events::add, auditLogService, promoCodeService);
         ReflectionTestUtils.setField(paymentService, "hmacSecret", HMAC_SECRET);
     }
 

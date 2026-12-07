@@ -281,8 +281,21 @@ public class PromoCodeService {
                 .orElseThrow(PromoCodeNotFoundException::new);
     }
 
+    /**
+     * Record the one redemption of an order that applies a promo.
+     *
+     * <p>BR-025: every order — COD or ONLINE — records its redemption at
+     * creation. The caller runs inside the checkout transaction, after
+     * {@link #calculateDiscountForCart} took the promo row lock, so the cap
+     * check and this insert are one serialized step. The unique constraint on
+     * {@code order_id} is the backstop against a double insert.
+     */
     @Transactional
     public void recordRedemption(PromoCode promoCode, Order order, Long userId, BigDecimal discountAmount) {
+        if (redemptionRepository.existsByOrderId(order.getId())) {
+            return;
+        }
+
         PromoCodeRedemption redemption = PromoCodeRedemption.builder()
                 .promoCode(promoCode)
                 .user(User.builder().id(userId).build())
@@ -291,6 +304,26 @@ public class PromoCodeService {
                 .build();
 
         redemptionRepository.save(redemption);
+    }
+
+    /**
+     * Release the redemption of an order that will never be paid.
+     *
+     * <p>BR-035: a failed payment or an unpaid expiry marks the row released, so
+     * it stops counting toward the total and per-user caps. The row stays for
+     * history and the unique {@code order_id} constraint is untouched. Calling
+     * this twice is harmless.
+     */
+    @Transactional
+    public void releaseRedemption(Long orderId) {
+        redemptionRepository.findByOrderId(orderId).ifPresent(redemption -> {
+            if (redemption.getReleasedAt() != null) {
+                return;
+            }
+            redemption.setReleasedAt(Instant.now());
+            redemptionRepository.save(redemption);
+            log.info("Promo redemption released for order {}", orderId);
+        });
     }
 
     @Transactional(readOnly = true)

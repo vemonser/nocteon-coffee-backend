@@ -210,6 +210,15 @@ public class OrderService {
                 cart.setLastActivityAt(java.time.Instant.now());
                 cartRepository.save(cart);
 
+                // BR-025 / BR-035: one redemption for EVERY order that applies a
+                // promo, COD and ONLINE alike, written in the checkout transaction
+                // while the promo row lock from the validation is still held. An
+                // ONLINE order that is never paid releases it again.
+                if (appliedPromoCode != null) {
+                        promoCodeService.recordRedemption(appliedPromoCode, order, principal.getUserId(),
+                                        discountAmount);
+                }
+
                 final Order savedOrder = order;
                 final BigDecimal finalTotal = total;
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -221,11 +230,6 @@ public class OrderService {
                 });
 
                 if (request.getPaymentMethod() == PaymentMethod.CASH_ON_DELIVERY) {
-                        if (appliedPromoCode != null) {
-                                promoCodeService.recordRedemption(appliedPromoCode, order, principal.getUserId(),
-                                                discountAmount);
-                        }
-
                         log.info("COD Order {} created and confirmed for user {}", order.getId(),
                                         principal.getUserId());
 

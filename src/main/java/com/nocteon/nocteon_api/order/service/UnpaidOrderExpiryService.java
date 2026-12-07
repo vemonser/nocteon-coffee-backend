@@ -17,6 +17,7 @@ import com.nocteon.nocteon_api.payment.enums.PaymentStatus;
 import com.nocteon.nocteon_api.payment.repository.PaymentRepository;
 import com.nocteon.nocteon_api.product.entity.ProductVariant;
 import com.nocteon.nocteon_api.product.repository.ProductVariantRepository;
+import com.nocteon.nocteon_api.promoCode.service.PromoCodeService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,6 +39,7 @@ public class UnpaidOrderExpiryService {
     private final OrderStatusService orderStatusService;
     private final ProductVariantRepository variantRepository;
     private final PaymentRepository paymentRepository;
+    private final PromoCodeService promoCodeService;
 
     @Value("${application.orders.unpaid-timeout-minutes:30}")
     private long unpaidTimeoutMinutes;
@@ -79,6 +81,9 @@ public class UnpaidOrderExpiryService {
 
             orderRepository.save(order);
             orderStatusService.updateStatus(order.getId(), request, "system:expiry-sweep");
+            // BR-035: the promo this checkout applied stops counting now that the
+            // order will never be paid. The redemption row stays for history.
+            promoCodeService.releaseRedemption(order.getId());
             log.info("Released abandoned checkout: order {} ({} items) cancelled, stock restored",
                     order.getId(), order.getItems().size());
         }

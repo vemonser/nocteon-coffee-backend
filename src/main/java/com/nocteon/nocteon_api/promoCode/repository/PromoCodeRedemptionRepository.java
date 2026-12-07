@@ -3,6 +3,7 @@ package com.nocteon.nocteon_api.promoCode.repository;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -13,21 +14,34 @@ import com.nocteon.nocteon_api.promoCode.entity.PromoCodeRedemption;
 
 public interface PromoCodeRedemptionRepository extends JpaRepository<PromoCodeRedemption, Long> {
 
-    long countByPromoCodeId(Long promoCodeId);
+    /** Live redemptions only: a released row (failed payment / expiry) does not count. */
+    @Query("SELECT COUNT(r) FROM PromoCodeRedemption r "
+            + "WHERE r.promoCode.id = :promoCodeId AND r.releasedAt IS NULL")
+    long countByPromoCodeId(@Param("promoCodeId") Long promoCodeId);
 
-    long countByPromoCodeIdAndUserId(Long promoCodeId, Long userId);
+    /** Live redemptions only: a released row does not count toward the per-user cap. */
+    @Query("SELECT COUNT(r) FROM PromoCodeRedemption r "
+            + "WHERE r.promoCode.id = :promoCodeId AND r.user.id = :userId AND r.releasedAt IS NULL")
+    long countByPromoCodeIdAndUserId(@Param("promoCodeId") Long promoCodeId, @Param("userId") Long userId);
 
     boolean existsByOrderId(Long orderId);
 
-    @Query("SELECT COALESCE(SUM(r.discountAmount), 0) FROM PromoCodeRedemption r WHERE r.promoCode.id = :promoCodeId")
+    Optional<PromoCodeRedemption> findByOrderId(Long orderId);
+
+    long countByReleasedAtIsNull();
+
+    @Query("SELECT COALESCE(SUM(r.discountAmount), 0) FROM PromoCodeRedemption r "
+            + "WHERE r.promoCode.id = :promoCodeId AND r.releasedAt IS NULL")
     BigDecimal sumDiscountByPromoCodeId(@Param("promoCodeId") Long promoCodeId);
 
-    @Query("SELECT COALESCE(SUM(r.discountAmount), 0) FROM PromoCodeRedemption r")
+    @Query("SELECT COALESCE(SUM(r.discountAmount), 0) FROM PromoCodeRedemption r "
+            + "WHERE r.releasedAt IS NULL")
     BigDecimal sumAllDiscountGiven();
 
     @Query("""
                 SELECT r.promoCode.code, COUNT(r), SUM(r.discountAmount)
                 FROM PromoCodeRedemption r
+                WHERE r.releasedAt IS NULL
                 GROUP BY r.promoCode.code
                 ORDER BY COUNT(r) DESC
             """)
@@ -36,7 +50,7 @@ public interface PromoCodeRedemptionRepository extends JpaRepository<PromoCodeRe
     @Query(value = """
                 SELECT CAST(r.created_at AS DATE), COUNT(*), SUM(r.discount_amount)
                 FROM promo_code_redemptions r
-                WHERE r.created_at >= :since
+                WHERE r.created_at >= :since AND r.released_at IS NULL
                 GROUP BY CAST(r.created_at AS DATE)
                 ORDER BY CAST(r.created_at AS DATE)
             """, nativeQuery = true)

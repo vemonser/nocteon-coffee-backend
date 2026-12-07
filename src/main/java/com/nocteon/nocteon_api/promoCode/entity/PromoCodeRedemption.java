@@ -1,6 +1,7 @@
 package com.nocteon.nocteon_api.promoCode.entity;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 
 import com.nocteon.nocteon_api.auth.entity.User;
 import com.nocteon.nocteon_api.common.entity.BaseEntity;
@@ -41,4 +42,14 @@ public class PromoCodeRedemption extends BaseEntity {
 
     @Column(name = "discount_amount", nullable = false, precision = 10, scale = 2)
     private BigDecimal discountAmount;
+
+    /**
+     * When the redemption stopped counting against the caps.
+     *
+     * <p>BR-035: an ONLINE order records its redemption at creation and releases
+     * it when the payment fails or the unpaid checkout expires. A released row is
+     * kept for history; only rows with a null {@code releasedAt} are counted.
+     */
+    @Column(name = "released_at")
+    private Instant releasedAt;
 }

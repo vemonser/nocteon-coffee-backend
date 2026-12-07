@@ -202,6 +202,40 @@ class LatePaymentCaptureIntegrationTest {
                 .isGreaterThanOrEqualTo(1);
     }
 
+    // ─── a failed payment releases the promo redemption ───────────────────
+
+    @Test
+    void failedPaymentReleasesThePromoRedemption() throws Exception {
+        PromoCode promo = savePromo("LATE-PROMO-" + suffix);
+        Order order = saveOrder(OrderStatus.PENDING, PaymentStatus.PENDING, promo);
+        redemptionRepository.save(PromoCodeRedemption.builder()
+                .promoCode(promo)
+                .user(customer)
+                .order(order)
+                .discountAmount(new BigDecimal("10.00"))
+                .build());
+        Payment payment = savePayment(order);
+
+        deliverFailureWebhook(order.getId());
+
+        Order savedOrder = orderRepository.findById(order.getId()).orElseThrow();
+        assertThat(savedOrder.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(paymentRepository.findById(payment.getId()).orElseThrow().getStatus())
+                .isEqualTo(PaymentStatus.FAILED);
+
+        Integer activeRedemptions = jdbcTemplate.queryForObject(
+                "select count(*) from promo_code_redemptions where order_id = ? and released_at is null",
+                Integer.class, order.getId());
+        assertThat(activeRedemptions)
+                .as("a failed payment must stop counting against the promo caps")
+                .isZero();
+
+        Instant releasedAt = jdbcTemplate.queryForObject(
+                "select released_at from promo_code_redemptions where order_id = ?",
+                Instant.class, order.getId());
+        assertThat(releasedAt).isNotNull();
+    }
+
     // ─── fixtures ─────────────────────────────────────────────────────────
 
     private Order saveOrder(OrderStatus status, PaymentStatus paymentStatus, PromoCode promo) {

@@ -33,7 +33,8 @@ public class PromoCodeAnalyticsService {
         Instant since = Instant.now().minus(days, ChronoUnit.DAYS);
 
         BigDecimal totalDiscountGivenAllTime = redemptionRepository.sumAllDiscountGiven();
-        long totalRedemptionsAllTime = redemptionRepository.count();
+        // A released redemption is an abandoned checkout, not a use of the code.
+        long totalRedemptionsAllTime = redemptionRepository.countByReleasedAtIsNull();
         long activeCodesCount = promoCodeRepository.countByActiveTrue();
 
         List<TopPerformingPromoCodeDto> topPerformingCodes = redemptionRepository
