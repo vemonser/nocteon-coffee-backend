@@ -25,6 +25,7 @@ import com.nocteon.nocteon_api.order.enums.ReturnStatus;
 import com.nocteon.nocteon_api.order.exception.InvalidReturnException;
 import com.nocteon.nocteon_api.order.exception.ReturnAlreadyDecidedException;
 import com.nocteon.nocteon_api.order.exception.ReturnNotFoundException;
+import com.nocteon.nocteon_api.order.exception.ReturnQuantityExceededException;
 import com.nocteon.nocteon_api.order.repository.OrderRefundRepository;
 import com.nocteon.nocteon_api.order.repository.OrderRepository;
 import com.nocteon.nocteon_api.order.repository.OrderReturnRepository;
@@ -88,7 +89,13 @@ public class OrderReturnService {
      */
     @Transactional
     public OrderReturnResponse create(Long orderId, CreateReturnRequest request, String actor) {
-        Order order = orderRepository.findById(orderId)
+        // FOR UPDATE: the per-line cap is a read-then-insert. Two concurrent
+        // returns of 2 on a 2-unit line would both read "0 already returned",
+        // both pass the cap, and together return 4 units. The order row is the
+        // serialization point: the second caller waits for the first return to
+        // commit, re-reads the returned quantity under the lock and is refused
+        // with a 409 when the line is exhausted.
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(OrderNotFoundException::new);
 
         if (order.getStatus() == OrderStatus.CANCELLED) {
@@ -140,10 +147,18 @@ public class OrderReturnService {
             if (requested < 1) {
                 throw new InvalidReturnException("error.return.quantityRequired");
             }
-            if (requested > available) {
+            if (requested > orderItem.getQuantity()) {
+                // More than the line ever had: the caller's number is wrong.
                 // Says HOW MANY are left: "too many" alone leaves the admin
                 // guessing, and the number is what the form should cap at.
                 throw new InvalidReturnException("error.return.quantityTooLarge", String.valueOf(available));
+            }
+            if (requested > available) {
+                // Well formed, but units earlier returns already brought back
+                // are gone. A 409: the line's state refuses it, and it is the
+                // same answer a concurrent second return gets once the order
+                // lock serializes it behind the first.
+                throw new ReturnQuantityExceededException(String.valueOf(available));
             }
 
             orderReturn.getItems().add(ReturnItem.builder()
