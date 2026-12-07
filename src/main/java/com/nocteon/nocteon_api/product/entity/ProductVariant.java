@@ -4,8 +4,6 @@ import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.Set;
 
-import org.springframework.data.annotation.Version;
-
 import com.nocteon.nocteon_api.common.entity.SoftDeletableEntity;
 
 import org.hibernate.annotations.BatchSize;
@@ -18,6 +16,7 @@ import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToMany;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -85,6 +84,13 @@ public class ProductVariant extends SoftDeletableEntity {
     @Builder.Default
     private int reorderThreshold = 5;
 
+    /**
+     * Hibernate's optimistic lock. It must be {@code jakarta.persistence.Version}:
+     * the Spring Data annotation of the same name is a mapping hint that Hibernate
+     * ignores, so an absolute write (an admin's stock adjustment) silently
+     * overwrote a concurrent one. With the JPA annotation the second writer's
+     * {@code UPDATE ... WHERE version = ?} matches no row and fails instead.
+     */
     @Version
     private Long version;
 
