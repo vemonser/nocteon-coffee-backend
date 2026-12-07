@@ -32,6 +32,8 @@ public enum AuditAction {
     ORDER_STATUS_CHANGE,
     ORDER_PAYMENT_RETRY,
     ORDER_PAYMENT_WEBHOOK,
+    /** Money was captured on a terminal order: a refund is required (BR-028). */
+    ORDER_PAYMENT_LATE_CAPTURE,
     ORDER_CANCEL,
     /** The money went back: a refund the gateway accepted and the store recorded. */
     ORDER_REFUND,

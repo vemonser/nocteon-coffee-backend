@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nocteon.nocteon_api.auth.repository.UserRepository;
 import com.nocteon.nocteon_api.auth.service.RoleService;
 import com.nocteon.nocteon_api.notifications.event.ContactCreatedEvent;
+import com.nocteon.nocteon_api.notifications.event.LatePaymentCapturedEvent;
 import com.nocteon.nocteon_api.notifications.event.OrderCreatedEvent;
 import com.nocteon.nocteon_api.notifications.event.PaymentFailedEvent;
 import com.nocteon.nocteon_api.notifications.event.ReviewCreatedEvent;
@@ -90,6 +91,29 @@ public class NotificationEventListener {
             fanOut("payment.failed", "order:read", params, "order", order.getId(), null);
         } catch (Exception e) {
             log.error("Notification fan-out failed for failed payment on order {}", event.orderId(), e);
+        }
+    }
+
+    /**
+     * BR-028: money was captured on a terminal order. The operators who can act
+     * on it (the {@code order:update} holders) get the bell entry; the audit row
+     * written in the webhook transaction is the durable record.
+     */
+    @Async("notificationTaskExecutor")
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void onLatePaymentCaptured(LatePaymentCapturedEvent event) {
+        try {
+            Order order = orderRepository.findById(event.orderId()).orElse(null);
+            if (order == null) return;
+            Map<String, Object> params = new HashMap<>();
+            params.put("orderNumber", order.getOrderNumber());
+            params.put("amount", event.amount());
+            params.put("orderStatus", event.orderStatus());
+            params.put("refundRequired", true);
+            fanOut("payment.late_capture", "order:update", params, "order", order.getId(), null);
+        } catch (Exception e) {
+            log.error("Notification fan-out failed for late payment on order {}", event.orderId(), e);
         }
     }
 

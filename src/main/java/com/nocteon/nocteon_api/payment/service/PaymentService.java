@@ -6,6 +6,7 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -23,6 +24,9 @@ import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
+import com.nocteon.nocteon_api.audit.enums.AuditAction;
+import com.nocteon.nocteon_api.audit.service.AuditLogService;
+import com.nocteon.nocteon_api.notifications.event.LatePaymentCapturedEvent;
 import com.nocteon.nocteon_api.notifications.event.PaymentSucceededEvent;
 import com.nocteon.nocteon_api.order.entity.Order;
 import com.nocteon.nocteon_api.order.enums.OrderStatus;
@@ -64,6 +68,7 @@ public class PaymentService {
     private final ProductVariantRepository variantRepository;
     private final InventoryMovementService inventoryService;
     private final ApplicationEventPublisher eventPublisher;
+    private final AuditLogService auditLogService;
 
     @Transactional
     public String initiatePayment(Order order, String firstName,
@@ -140,6 +145,7 @@ public class PaymentService {
         Order order = payment.getOrder();
         boolean orderTerminal = order.getStatus() == OrderStatus.CANCELLED
                 || order.getStatus() == OrderStatus.DELIVERED;
+        PaymentStatus orderPaymentStatusBefore = order.getPaymentStatus();
 
         if (txn.isSuccess()) {
             payment.setStatus(PaymentStatus.PAID);
@@ -148,14 +154,19 @@ public class PaymentService {
                     txn.getSourceData() != null ? txn.getSourceData().getSubType() : null);
             payment.setPaidAt(Instant.now());
             if (orderTerminal) {
-                // Money was captured but the order is already dead (cancelled by an
-                // admin, or already delivered). Record the money truth, keep the
-                // order untouched, and let ops refund manually — resurrecting it
+                // BR-028: money captured on a dead order. Record the money truth,
+                // keep the order untouched, and raise a DURABLE ops signal — an
+                // audit row plus an operator notification. Resurrecting the order
                 // would ship something already written off, on stock that the
-                // cancellation already gave back to the shelf.
+                // cancellation already gave back to the shelf. The order's
+                // payment_status is PAID so the existing refund endpoint accepts
+                // it; the alert says a refund is required.
                 order.setPaymentStatus(PaymentStatus.PAID);
+                auditLateCapture(order, payment, orderPaymentStatusBefore);
+                eventPublisher.publishEvent(new LatePaymentCapturedEvent(
+                        order.getId(), payment.getAmount(), order.getStatus().name()));
                 log.warn("Late success webhook for terminal order {} (status {}). "
-                        + "Payment recorded as PAID, order left untouched — manual refund may be needed.",
+                        + "Payment recorded as PAID, order left untouched — ops alerted, refund required.",
                         order.getId(), order.getStatus());
             } else {
                 order.setStatus(OrderStatus.CONFIRMED);
@@ -207,6 +218,37 @@ public class PaymentService {
 
         log.info("Payment {} for order {} - status: {}",
                 txn.getId(), order.getId(), payment.getStatus());
+    }
+
+    /**
+     * The durable alert for BR-028: money captured on a terminal order.
+     *
+     * <p>A warning log lives only in the container's console, so the capture
+     * would be discovered by someone happening to read it. This row is queryable
+     * from the audit page and carries the refund obligation; the notification
+     * listener fans the same fact out to the operators' bell.
+     */
+    private void auditLateCapture(Order order, Payment payment, PaymentStatus paymentStatusBefore) {
+        Map<String, Object> oldValues = new LinkedHashMap<>();
+        oldValues.put("status", order.getStatus().name());
+        oldValues.put("paymentStatus", paymentStatusBefore == null ? null : paymentStatusBefore.name());
+
+        Map<String, Object> newValues = new LinkedHashMap<>();
+        newValues.put("paymentStatus", PaymentStatus.PAID.name());
+        newValues.put("amount", payment.getAmount());
+        newValues.put("providerPaymentId", payment.getProviderPaymentId());
+        newValues.put("paidAt", payment.getPaidAt() == null ? null : payment.getPaidAt().toString());
+
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("lateCapture", true);
+        metadata.put("refundRequired", true);
+        metadata.put("orderStatus", order.getStatus().name());
+        metadata.put("paymentId", payment.getId());
+
+        auditLogService.logFailure(AuditAction.ORDER_PAYMENT_LATE_CAPTURE,
+                null, "system:payment-webhook", "Order", order.getId(), order.getOrderNumber(),
+                null, null, oldValues, newValues, metadata,
+                "Money was captured on a terminal order; a refund is required.");
     }
 
     private boolean verifyHmac(PaymobTransactionObj txn, String receivedHmac) {
