@@ -1,7 +1,11 @@
 package com.nocteon.nocteon_api.promoCode.exceptions;
 
-public class PromoCodeInactiveException extends RuntimeException {
+import org.springframework.http.HttpStatus;
+
+import com.nocteon.nocteon_api.common.exception.BaseApiException;
+
+public class PromoCodeInactiveException extends BaseApiException {
     public PromoCodeInactiveException() {
-        super("promo.inactive");
+        super("error.promo.inactive", HttpStatus.BAD_REQUEST);
     }
 }

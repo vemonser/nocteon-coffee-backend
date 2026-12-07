@@ -1,7 +1,11 @@
 package com.nocteon.nocteon_api.promoCode.exceptions;
 
-public class PromoCodeNotApplicableException extends RuntimeException {
+import org.springframework.http.HttpStatus;
+
+import com.nocteon.nocteon_api.common.exception.BaseApiException;
+
+public class PromoCodeNotApplicableException extends BaseApiException {
     public PromoCodeNotApplicableException() {
-        super("promo.notApplicable");
+        super("error.promo.notApplicable", HttpStatus.BAD_REQUEST);
     }
 }

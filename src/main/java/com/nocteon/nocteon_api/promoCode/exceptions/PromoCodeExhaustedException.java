@@ -1,7 +1,11 @@
 package com.nocteon.nocteon_api.promoCode.exceptions;
 
-public class PromoCodeExhaustedException extends RuntimeException {
+import org.springframework.http.HttpStatus;
+
+import com.nocteon.nocteon_api.common.exception.BaseApiException;
+
+public class PromoCodeExhaustedException extends BaseApiException {
     public PromoCodeExhaustedException() {
-        super("promo.exhausted");
+        super("error.promo.exhausted", HttpStatus.CONFLICT);
     }
 }

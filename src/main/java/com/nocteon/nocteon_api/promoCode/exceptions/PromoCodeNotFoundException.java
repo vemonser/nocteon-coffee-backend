@@ -1,7 +1,11 @@
 package com.nocteon.nocteon_api.promoCode.exceptions;
 
-public class PromoCodeNotFoundException extends RuntimeException {
+import org.springframework.http.HttpStatus;
+
+import com.nocteon.nocteon_api.common.exception.BaseApiException;
+
+public class PromoCodeNotFoundException extends BaseApiException {
     public PromoCodeNotFoundException() {
-        super("promo.notFound");
+        super("error.promo.notFound", HttpStatus.BAD_REQUEST);
     }
 }

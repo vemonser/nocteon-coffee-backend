@@ -1,7 +1,11 @@
 package com.nocteon.nocteon_api.promoCode.exceptions;
 
-public class PromoCodeCategoryRequiredException extends RuntimeException {
+import org.springframework.http.HttpStatus;
+
+import com.nocteon.nocteon_api.common.exception.BaseApiException;
+
+public class PromoCodeCategoryRequiredException extends BaseApiException {
     public PromoCodeCategoryRequiredException() {
-        super("promo.categoryRequired");
+        super("error.promo.categoryRequired", HttpStatus.BAD_REQUEST);
     }
 }

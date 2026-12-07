@@ -1,7 +1,11 @@
 package com.nocteon.nocteon_api.promoCode.exceptions;
 
-public class PromoCodeAlreadyUsedException extends RuntimeException {
+import org.springframework.http.HttpStatus;
+
+import com.nocteon.nocteon_api.common.exception.BaseApiException;
+
+public class PromoCodeAlreadyUsedException extends BaseApiException {
     public PromoCodeAlreadyUsedException() {
-        super("promo.alreadyUsed");
+        super("error.promo.alreadyUsed", HttpStatus.CONFLICT);
     }
 }
