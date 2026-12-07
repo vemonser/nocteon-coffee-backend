@@ -18,6 +18,7 @@ import com.nocteon.nocteon_api.auth.oauth2.CustomOAuth2UserService;
 import com.nocteon.nocteon_api.auth.oauth2.OAuth2FailureHandler;
 import com.nocteon.nocteon_api.auth.oauth2.OAuth2SuccessHandler;
 import com.nocteon.nocteon_api.auth.security.JwtAuthFilter;
+import com.nocteon.nocteon_api.auth.security.RestAccessDeniedHandler;
 import com.nocteon.nocteon_api.auth.security.RestAuthenticationEntryPoint;
 import com.nocteon.nocteon_api.common.filter.RateLimitFilter;
 import com.nocteon.nocteon_api.common.filter.UserActivityTrackingFilter;
@@ -38,6 +39,7 @@ public class SecurityConfig {
         private final CorsConfigurationSource corsConfigurationSource;
         private final RateLimiterService rateLimiterService;
         private final RestAuthenticationEntryPoint restAuthenticationEntryPoint;
+        private final RestAccessDeniedHandler restAccessDeniedHandler;
         private final UserActivityTrackingFilter userActivityTrackingFilter;
         private final CookieOAuth2AuthorizationRequestRepository cookieOAuth2AuthorizationRequestRepository;
         private final com.nocteon.nocteon_api.common.util.ClientIpResolver clientIpResolver;
@@ -95,7 +97,8 @@ public class SecurityConfig {
                                 .sessionManagement(session -> session
                                                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                                 .exceptionHandling(exceptions -> exceptions
-                                                .authenticationEntryPoint(restAuthenticationEntryPoint))
+                                                .authenticationEntryPoint(restAuthenticationEntryPoint)
+                                                .accessDeniedHandler(restAccessDeniedHandler))
                                 .authorizeHttpRequests(auth -> auth
                                                 .requestMatchers(
                                                                 "/api/auth/**",
@@ -132,7 +135,23 @@ public class SecurityConfig {
                                                 .requestMatchers(HttpMethod.GET,
                                                                 "/api/newsletter/unsubscribe")
                                                 .permitAll()
-                                                .requestMatchers("/api/dashboard/**").authenticated()
+                                                // The invoice is the one dashboard route a
+                                                // customer legitimately reaches: OrderInvoiceService
+                                                // scopes it by ownership and answers 404 for someone
+                                                // else's order. It must stay ahead of the dashboard
+                                                // authority rule; the method-level order:read still
+                                                // applies.
+                                                .requestMatchers(HttpMethod.GET,
+                                                                "/api/dashboard/orders/*/invoice")
+                                                .authenticated()
+                                                // The dashboard is a staff surface. Every route needs
+                                                // the dashboard gate IN ADDITION to its own authority
+                                                // (order:read, review:read, ...). Several of those
+                                                // per-endpoint authorities — order:read above all —
+                                                // are also held by CUSTOMER, so without this gate a
+                                                // customer token reaches the whole admin order API.
+                                                .requestMatchers("/api/dashboard/**")
+                                                .hasAuthority("dashboard:read")
                                                 .anyRequest().authenticated())
                                 .oauth2Login(oauth2 -> oauth2
                                                 .authorizationEndpoint(authorization -> authorization

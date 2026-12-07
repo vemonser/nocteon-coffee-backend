@@ -138,9 +138,14 @@ class AuditLogQueryIntegrationTest {
         return saved.getId();
     }
 
-    /** An authenticated caller holding exactly {@code audit:read}. */
+    /**
+     * An authenticated caller holding {@code audit:read} plus the dashboard gate every
+     * {@code /api/dashboard/**} route now requires.
+     */
     private MockHttpServletRequestBuilder asAuditor(MockHttpServletRequestBuilder request) {
-        return request.with(user("fe22-auditor").authorities(new SimpleGrantedAuthority("audit:read")));
+        return request.with(user("fe22-auditor").authorities(
+                new SimpleGrantedAuthority("audit:read"),
+                new SimpleGrantedAuthority("dashboard:read")));
     }
 
     // ── pagination ────────────────────────────────────────────────────────────

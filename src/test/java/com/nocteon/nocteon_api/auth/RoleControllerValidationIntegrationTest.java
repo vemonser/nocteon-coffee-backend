@@ -37,7 +37,9 @@ class RoleControllerValidationIntegrationTest {
     @Test
     void createRoleWithBlankNameReturns400() throws Exception {
         mockMvc.perform(post("/api/dashboard/roles")
-                        .with(user("admin").authorities(new SimpleGrantedAuthority("role:manage")))
+                        .with(user("admin").authorities(
+                                new SimpleGrantedAuthority("role:manage"),
+                                new SimpleGrantedAuthority("dashboard:read")))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"\"}"))
                 .andExpect(status().isBadRequest())
@@ -47,7 +49,9 @@ class RoleControllerValidationIntegrationTest {
     @Test
     void createRoleWithInvalidPatternNameReturns400() throws Exception {
         mockMvc.perform(post("/api/dashboard/roles")
-                        .with(user("admin").authorities(new SimpleGrantedAuthority("role:manage")))
+                        .with(user("admin").authorities(
+                                new SimpleGrantedAuthority("role:manage"),
+                                new SimpleGrantedAuthority("dashboard:read")))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"admin\"}"))
                 .andExpect(status().isBadRequest())

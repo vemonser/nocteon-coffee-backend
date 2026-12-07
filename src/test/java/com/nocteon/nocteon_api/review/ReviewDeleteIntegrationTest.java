@@ -33,14 +33,18 @@ class ReviewDeleteIntegrationTest {
     @Test
     void deleteReviewReturnsNoContent() throws Exception {
         mockMvc.perform(delete("/api/dashboard/reviews/2")
-                        .with(user("admin").authorities(new SimpleGrantedAuthority("review:delete"))))
+                        .with(user("admin").authorities(
+                                new SimpleGrantedAuthority("review:delete"),
+                                new SimpleGrantedAuthority("dashboard:read"))))
                 .andExpect(status().isNoContent());
     }
 
     @Test
     void deleteMissingReviewReturnsNotFound() throws Exception {
         mockMvc.perform(delete("/api/dashboard/reviews/999999")
-                        .with(user("admin").authorities(new SimpleGrantedAuthority("review:delete"))))
+                        .with(user("admin").authorities(
+                                new SimpleGrantedAuthority("review:delete"),
+                                new SimpleGrantedAuthority("dashboard:read"))))
                 .andExpect(status().isNotFound());
     }
 }

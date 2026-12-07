@@ -36,13 +36,16 @@ class RoleControllerIntegrationTest {
         TestJwtKeys.register(registry);
     }
 
+    // Every /api/dashboard/** route requires the dashboard gate in addition to its own
+    // authority; these simulated admins need both.
     private static final SimpleGrantedAuthority MANAGE = new SimpleGrantedAuthority("role:manage");
     private static final SimpleGrantedAuthority READ = new SimpleGrantedAuthority("role:read");
+    private static final SimpleGrantedAuthority DASHBOARD = new SimpleGrantedAuthority("dashboard:read");
 
     @Test
     void listRolesReturnsNonEmpty() throws Exception {
         mockMvc.perform(get("/api/dashboard/roles")
-                        .with(user("admin").authorities(READ)))
+                        .with(user("admin").authorities(READ, DASHBOARD)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isArray());
     }
@@ -50,7 +53,7 @@ class RoleControllerIntegrationTest {
     @Test
     void getRoleByNameReturnsPermissions() throws Exception {
         mockMvc.perform(get("/api/dashboard/roles/ADMIN")
-                        .with(user("admin").authorities(READ)))
+                        .with(user("admin").authorities(READ, DASHBOARD)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value("ADMIN"))
                 .andExpect(jsonPath("$.data.permissions").isArray());
@@ -60,7 +63,7 @@ class RoleControllerIntegrationTest {
     void createUpdateAndDeleteRoleFlow() throws Exception {
         // Create
         mockMvc.perform(post("/api/dashboard/roles")
-                        .with(user("admin").authorities(MANAGE))
+                        .with(user("admin").authorities(MANAGE, DASHBOARD))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"TEST_ROLE\",\"description\":\"test\",\"cloneFrom\":\"CUSTOMER\"}"))
                 .andExpect(status().isCreated())
@@ -68,7 +71,7 @@ class RoleControllerIntegrationTest {
 
         // Update permissions: grant a permission CUSTOMER lacks, revoke the rest.
         mockMvc.perform(put("/api/dashboard/roles/TEST_ROLE")
-                        .with(user("admin").authorities(MANAGE))
+                        .with(user("admin").authorities(MANAGE, DASHBOARD))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"permissions\":[\"user:read\"]}"))
                 .andExpect(status().isOk())
@@ -78,7 +81,7 @@ class RoleControllerIntegrationTest {
 
         // Delete
         mockMvc.perform(delete("/api/dashboard/roles/TEST_ROLE")
-                        .with(user("admin").authorities(MANAGE)))
+                        .with(user("admin").authorities(MANAGE, DASHBOARD)))
                 .andExpect(status().isOk());
     }
 
@@ -86,7 +89,7 @@ class RoleControllerIntegrationTest {
     void deleteRoleInUseReturns409() throws Exception {
         // CUSTOMER role is in use by seeded users
         mockMvc.perform(delete("/api/dashboard/roles/CUSTOMER")
-                        .with(user("admin").authorities(MANAGE)))
+                        .with(user("admin").authorities(MANAGE, DASHBOARD)))
                 .andExpect(status().isConflict());
     }
 }

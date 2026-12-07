@@ -38,6 +38,7 @@ class ModeratorPermissionsIntegrationTest {
     void moderatorPermittedEndpointReturns200() throws Exception {
         mockMvc.perform(get("/api/dashboard/reviews")
                         .with(user("moderator").authorities(
+                                new SimpleGrantedAuthority("dashboard:read"),
                                 new SimpleGrantedAuthority("review:moderate"),
                                 new SimpleGrantedAuthority("review:read"))))
                 .andExpect(status().isOk());
