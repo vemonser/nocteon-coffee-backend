@@ -42,7 +42,7 @@ public class ProductOptionController {
     private final ProductOptionService productOptionService;
 
     @GetMapping("/dashboard/product-options")
-    @PreAuthorize("hasAuthority('product:read')")
+    @PreAuthorize("hasAuthority('product_option:read')")
     public ResponseEntity<ApiResponse<PageResponse<ProductOptionResponseDashboard>>> getAllDashboard(
             @Valid
             @ModelAttribute LookupFilterRequest filter,
@@ -52,7 +52,7 @@ public class ProductOptionController {
     }
 
     @GetMapping("/dashboard/product-options/{optionId}")
-    @PreAuthorize("hasAuthority('product:read')")
+    @PreAuthorize("hasAuthority('product_option:read')")
     public ResponseEntity<ApiResponse<ProductOptionResponseDashboard>> getDashboardById(
             @PathVariable Long optionId) {
         return ResponseEntity.ok(
@@ -60,7 +60,7 @@ public class ProductOptionController {
     }
 
     @PostMapping("/dashboard/product-options")
-    @PreAuthorize("hasAuthority('product:update')")
+    @PreAuthorize("hasAuthority('product_option:create')")
     public ResponseEntity<ApiResponse<ProductOptionResponse>> create(
             @Valid @RequestBody ProductOptionRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -68,7 +68,7 @@ public class ProductOptionController {
     }
 
     @PutMapping("/dashboard/product-options/{optionId}")
-    @PreAuthorize("hasAuthority('product:update')")
+    @PreAuthorize("hasAuthority('product_option:update')")
     public ResponseEntity<ApiResponse<ProductOptionResponse>> update(
             @PathVariable Long optionId,
             @Valid @RequestBody ProductOptionRequest request) {
@@ -77,7 +77,7 @@ public class ProductOptionController {
     }
 
     @DeleteMapping("/dashboard/product-options/{optionId}")
-    @PreAuthorize("hasAuthority('product:update')")
+    @PreAuthorize("hasAuthority('product_option:delete')")
     public ResponseEntity<Void> delete(@PathVariable Long optionId) {
         productOptionService.delete(optionId);
         return ResponseEntity.noContent().build();
@@ -86,7 +86,7 @@ public class ProductOptionController {
     // ===== Values =====
 
     @PostMapping("/dashboard/product-options/{optionId}/values")
-    @PreAuthorize("hasAuthority('product:update')")
+    @PreAuthorize("hasAuthority('product_option:create')")
     public ResponseEntity<ApiResponse<ProductOptionValueResponseDashboard>> addValue(
             @PathVariable Long optionId,
             @Valid @RequestBody ProductOptionValueRequest request) {
@@ -95,7 +95,7 @@ public class ProductOptionController {
     }
 
     @DeleteMapping("/dashboard/product-options/{optionId}/values/{valueId}")
-    @PreAuthorize("hasAuthority('product:update')")
+    @PreAuthorize("hasAuthority('product_option:delete')")
     public ResponseEntity<Void> deleteValue(
             @PathVariable Long optionId,
             @PathVariable Long valueId) {
@@ -104,7 +104,7 @@ public class ProductOptionController {
     }
 
     @PatchMapping("/dashboard/product-options/{optionId}/values/{valueId}")
-    @PreAuthorize("hasAuthority('product:update')")
+    @PreAuthorize("hasAuthority('product_option:update')")
     public ResponseEntity<ApiResponse<ProductOptionValueResponseDashboard>> patchValue(
             @PathVariable Long optionId,
             @PathVariable Long valueId,
@@ -114,7 +114,7 @@ public class ProductOptionController {
     }
 
     @GetMapping("/dashboard/product-options/{optionId}/values/{valueId}/usage")
-    @PreAuthorize("hasAuthority('product:read')")
+    @PreAuthorize("hasAuthority('product_option:read')")
     public ResponseEntity<ApiResponse<Map<String, Long>>> getValueUsage(
             @PathVariable Long optionId,
             @PathVariable Long valueId) {
@@ -123,7 +123,7 @@ public class ProductOptionController {
     }
 
     @PutMapping("/dashboard/product-options/{optionId}/values/order")
-    @PreAuthorize("hasAuthority('product:update')")
+    @PreAuthorize("hasAuthority('product_option:update')")
     public ResponseEntity<Void> reorderValues(
             @PathVariable Long optionId,
             @Valid @RequestBody List<Long> valueIds) {
@@ -134,7 +134,7 @@ public class ProductOptionController {
     // ===== Linking to products =====
 
     @PostMapping("/dashboard/products/{productId}/options/{optionId}")
-    @PreAuthorize("hasAuthority('product:update')")
+    @PreAuthorize("hasAuthority('product_option:update')")
     public ResponseEntity<Void> linkToProduct(
             @PathVariable Long productId,
             @PathVariable Long optionId) {
@@ -143,7 +143,7 @@ public class ProductOptionController {
     }
 
     @DeleteMapping("/dashboard/products/{productId}/options/{optionId}")
-    @PreAuthorize("hasAuthority('product:update')")
+    @PreAuthorize("hasAuthority('product_option:update')")
     public ResponseEntity<Void> unlinkFromProduct(
             @PathVariable Long productId,
             @PathVariable Long optionId) {

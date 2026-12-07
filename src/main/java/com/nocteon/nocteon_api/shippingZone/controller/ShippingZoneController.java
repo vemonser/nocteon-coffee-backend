@@ -35,7 +35,7 @@ public class ShippingZoneController {
     private final ShippingZoneService shippingZoneService;
 
     @GetMapping("/dashboard/shipping-zones")
-    @PreAuthorize("hasAuthority('shipping:read')")
+    @PreAuthorize("hasAuthority('shipping_zone:read')")
     public ResponseEntity<ApiResponse<PageResponse<ShippingZoneResponse>>> getAll(
             @Valid
             @ModelAttribute BaseFilterRequest filter) {
@@ -43,34 +43,34 @@ public class ShippingZoneController {
     }
 
     @GetMapping("/dashboard/shipping-zones/{id}")
-    @PreAuthorize("hasAuthority('shipping:read')")
+    @PreAuthorize("hasAuthority('shipping_zone:read')")
     public ResponseEntity<ApiResponse<ShippingZoneResponse>> getById(@PathVariable Long id) {
         return ResponseEntity.ok(ApiResponse.success(shippingZoneService.getById(id), "Shipping zone retrieved"));
     }
 
     @PostMapping("/dashboard/shipping-zones")
-    @PreAuthorize("hasAuthority('shipping:create')")
+    @PreAuthorize("hasAuthority('shipping_zone:create')")
     public ResponseEntity<ApiResponse<ShippingZoneResponse>> create(@RequestBody @Valid ShippingZoneRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success(shippingZoneService.create(request), "Shipping zone created"));
     }
 
     @PutMapping("/dashboard/shipping-zones/{id}")
-    @PreAuthorize("hasAuthority('shipping:update')")
+    @PreAuthorize("hasAuthority('shipping_zone:update')")
     public ResponseEntity<ApiResponse<ShippingZoneResponse>> update(
             @PathVariable Long id, @RequestBody @Valid ShippingZoneRequest request) {
         return ResponseEntity.ok(ApiResponse.success(shippingZoneService.update(id, request), "Shipping zone updated"));
     }
 
     @DeleteMapping("/dashboard/shipping-zones/{id}")
-    @PreAuthorize("hasAuthority('shipping:delete')")
+    @PreAuthorize("hasAuthority('shipping_zone:delete')")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         shippingZoneService.delete(id);
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/dashboard/shipping-zones/deleted")
-    @PreAuthorize("hasAuthority('shipping:delete')")
+    @PreAuthorize("hasAuthority('shipping_zone:delete')")
     public ResponseEntity<ApiResponse<PageResponse<ShippingZoneResponse>>> getAllDeleted(
             @Valid
             @ModelAttribute LookupFilterRequest filter) {
@@ -79,7 +79,7 @@ public class ShippingZoneController {
     }
 
     @PatchMapping("/dashboard/shipping-zones/{id}/restore")
-    @PreAuthorize("hasAuthority('shipping:delete')")
+    @PreAuthorize("hasAuthority('shipping_zone:delete')")
     public ResponseEntity<ApiResponse<Void>> restore(@PathVariable Long id) {
         shippingZoneService.restore(id);
         return ResponseEntity.ok(ApiResponse.success(null, "Shipping zone restored"));
@@ -92,7 +92,7 @@ public class ShippingZoneController {
          * the item back intact.
          */
         @DeleteMapping("/dashboard/shipping-zones/{id}/permanent")
-        @PreAuthorize("hasAuthority('shipping:delete')")
+        @PreAuthorize("hasAuthority('shipping_zone:delete')")
         public ResponseEntity<Void> permanentDelete(@PathVariable Long id) {
                 shippingZoneService.permanentDelete(id);
                 return ResponseEntity.noContent().build();

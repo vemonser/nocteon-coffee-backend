@@ -86,6 +86,20 @@ public enum Permission {
     SHIPPING_MODERATE("shipping:moderate"),
     SHIPPING_UPDATE("shipping:update"),
     SHIPPING_DELETE("shipping:delete"),
+
+    // Shipping zones are their own resource: managing a zone must not require the
+    // whole shipping domain (BR-029). A parent shipping:* grant is NOT equivalent.
+    SHIPPING_ZONE_CREATE("shipping_zone:create"),
+    SHIPPING_ZONE_READ("shipping_zone:read"),
+    SHIPPING_ZONE_UPDATE("shipping_zone:update"),
+    SHIPPING_ZONE_DELETE("shipping_zone:delete"),
+
+    // Product options are their own resource: a catalogue reader (product:read)
+    // must not thereby reach option management (BR-029).
+    PRODUCT_OPTION_CREATE("product_option:create"),
+    PRODUCT_OPTION_READ("product_option:read"),
+    PRODUCT_OPTION_UPDATE("product_option:update"),
+    PRODUCT_OPTION_DELETE("product_option:delete"),
     // user
     USER_READ("user:read"),
     // Provisioning is a separate grant from editing. AdminUserController's create endpoint
