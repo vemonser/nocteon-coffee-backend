@@ -152,6 +152,7 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                         WHERE (:status IS NULL OR o.status = :status)
                           AND (:paymentStatus IS NULL OR o.paymentStatus = :paymentStatus)
                           AND (:paymentMethod IS NULL OR o.paymentMethod = :paymentMethod)
+                          AND (:userId IS NULL OR o.user.id = :userId)
                           AND o.createdAt >= :dateFrom
                           AND o.createdAt < :dateTo
                           AND (
@@ -168,6 +169,7 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                         @Param("status") OrderStatus status,
                         @Param("paymentStatus") PaymentStatus paymentStatus,
                         @Param("paymentMethod") PaymentMethod paymentMethod,
+                        @Param("userId") Long userId,
                         @Param("dateFrom") Instant dateFrom,
                         @Param("dateTo") Instant dateTo,
                         @Param("search") String searchPattern,
@@ -188,6 +190,7 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                         WHERE (:status IS NULL OR o.status = :status)
                           AND (:paymentStatus IS NULL OR o.paymentStatus = :paymentStatus)
                           AND (:paymentMethod IS NULL OR o.paymentMethod = :paymentMethod)
+                          AND (:userId IS NULL OR o.user.id = :userId)
                           AND o.createdAt >= :dateFrom
                           AND o.createdAt < :dateTo
                           AND (
@@ -205,6 +208,7 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                         @Param("status") OrderStatus status,
                         @Param("paymentStatus") PaymentStatus paymentStatus,
                         @Param("paymentMethod") PaymentMethod paymentMethod,
+                        @Param("userId") Long userId,
                         @Param("dateFrom") Instant dateFrom,
                         @Param("dateTo") Instant dateTo,
                         @Param("search") String searchPattern);
@@ -217,6 +221,7 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                         WHERE (:status IS NULL OR o.status = :status)
                           AND (:paymentStatus IS NULL OR o.paymentStatus = :paymentStatus)
                           AND (:paymentMethod IS NULL OR o.paymentMethod = :paymentMethod)
+                          AND (:userId IS NULL OR o.user.id = :userId)
                           AND o.createdAt >= :dateFrom
                           AND o.createdAt < :dateTo
                           AND (
@@ -234,6 +239,7 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                         @Param("status") OrderStatus status,
                         @Param("paymentStatus") PaymentStatus paymentStatus,
                         @Param("paymentMethod") PaymentMethod paymentMethod,
+                        @Param("userId") Long userId,
                         @Param("dateFrom") Instant dateFrom,
                         @Param("dateTo") Instant dateTo,
                         @Param("search") String searchPattern);
@@ -246,6 +252,7 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                         WHERE (:status IS NULL OR o.status = :status)
                           AND (:paymentStatus IS NULL OR o.paymentStatus = :paymentStatus)
                           AND (:paymentMethod IS NULL OR o.paymentMethod = :paymentMethod)
+                          AND (:userId IS NULL OR o.user.id = :userId)
                           AND o.createdAt >= :dateFrom
                           AND o.createdAt < :dateTo
                           AND (
@@ -263,6 +270,7 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                         @Param("status") OrderStatus status,
                         @Param("paymentStatus") PaymentStatus paymentStatus,
                         @Param("paymentMethod") PaymentMethod paymentMethod,
+                        @Param("userId") Long userId,
                         @Param("dateFrom") Instant dateFrom,
                         @Param("dateTo") Instant dateTo,
                         @Param("search") String searchPattern);
@@ -285,6 +293,7 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                           AND (:status IS NULL OR o.status = :status)
                           AND (:paymentStatus IS NULL OR o.paymentStatus = :paymentStatus)
                           AND (:paymentMethod IS NULL OR o.paymentMethod = :paymentMethod)
+                          AND (:userId IS NULL OR o.user.id = :userId)
                           AND o.createdAt >= :dateFrom
                           AND o.createdAt < :dateTo
                           AND (
@@ -301,6 +310,7 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                         @Param("status") OrderStatus status,
                         @Param("paymentStatus") PaymentStatus paymentStatus,
                         @Param("paymentMethod") PaymentMethod paymentMethod,
+                        @Param("userId") Long userId,
                         @Param("dateFrom") Instant dateFrom,
                         @Param("dateTo") Instant dateTo,
                         @Param("search") String searchPattern);
@@ -320,6 +330,7 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                           AND (:status IS NULL OR o.status = :status)
                           AND (:paymentStatus IS NULL OR o.paymentStatus = :paymentStatus)
                           AND (:paymentMethod IS NULL OR o.paymentMethod = :paymentMethod)
+                          AND (:userId IS NULL OR o.user.id = :userId)
                           AND o.createdAt >= :dateFrom
                           AND o.createdAt < :dateTo
                           AND (
@@ -336,6 +347,7 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                         @Param("status") OrderStatus status,
                         @Param("paymentStatus") PaymentStatus paymentStatus,
                         @Param("paymentMethod") PaymentMethod paymentMethod,
+                        @Param("userId") Long userId,
                         @Param("dateFrom") Instant dateFrom,
                         @Param("dateTo") Instant dateTo,
                         @Param("search") String searchPattern);

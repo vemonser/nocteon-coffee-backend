@@ -48,6 +48,7 @@ public class OrderQueryService {
                 filter.getStatus(),
                 filter.getPaymentStatus(),
                 filter.getPaymentMethod(),
+                filter.getUserId(),
                 startOfDay(filter.getDateFrom()),
                 startOfDayAfter(filter.getDateTo()),
                 SearchPatterns.like(filter.getSearch()),

@@ -41,6 +41,7 @@ public class OrderStatsService {
                                 filter.getStatus(),
                                 filter.getPaymentStatus(),
                                 filter.getPaymentMethod(),
+                                filter.getUserId(),
                                 dateFrom,
                                 dateTo,
                                 search);
@@ -49,6 +50,7 @@ public class OrderStatsService {
                                 filter.getStatus(),
                                 filter.getPaymentStatus(),
                                 filter.getPaymentMethod(),
+                                filter.getUserId(),
                                 dateFrom,
                                 dateTo,
                                 search);
@@ -57,6 +59,7 @@ public class OrderStatsService {
                                 filter.getStatus(),
                                 filter.getPaymentStatus(),
                                 filter.getPaymentMethod(),
+                                filter.getUserId(),
                                 dateFrom,
                                 dateTo,
                                 search);
@@ -68,6 +71,7 @@ public class OrderStatsService {
                                 filter.getStatus(),
                                 filter.getPaymentStatus(),
                                 filter.getPaymentMethod(),
+                                filter.getUserId(),
                                 dateFrom,
                                 dateTo,
                                 search);
@@ -78,6 +82,7 @@ public class OrderStatsService {
                                 filter.getStatus(),
                                 filter.getPaymentStatus(),
                                 filter.getPaymentMethod(),
+                                filter.getUserId(),
                                 dateFrom,
                                 dateTo,
                                 search);
