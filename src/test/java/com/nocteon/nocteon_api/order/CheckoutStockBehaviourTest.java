@@ -341,7 +341,7 @@ class CheckoutStockBehaviourTest {
                     .thenReturn(List.of(unpaid));
             // The sweep moves the order through the state machine, which
             // re-reads it by id.
-            when(orderRepository.findById(50L)).thenReturn(Optional.of(unpaid));
+            when(orderRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(unpaid));
             when(paymentRepository.findByOrderId(50L)).thenReturn(Optional.of(payment));
 
             int released = expiryService.cancelExpiredUnpaidOrders();

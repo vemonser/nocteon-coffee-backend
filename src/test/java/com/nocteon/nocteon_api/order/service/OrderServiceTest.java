@@ -105,7 +105,7 @@ class OrderServiceTest {
     @Test
     void updateStatus_pendingToConfirmed_succeeds() {
         order.setStatus(OrderStatus.PENDING);
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         OrderResponse response = orderStatusService.updateStatus(1L, OrderStatus.CONFIRMED);
 
@@ -118,7 +118,7 @@ class OrderServiceTest {
     @MethodSource("validTransitions")
     void updateStatus_allValidTransitions_succeed(OrderStatus from, OrderStatus to) {
         order.setStatus(from);
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         OrderResponse response = orderStatusService.updateStatus(1L, to);
 
@@ -144,7 +144,7 @@ class OrderServiceTest {
     @Test
     void updateStatus_pendingToShipped_throwsInvalidTransition() {
         order.setStatus(OrderStatus.PENDING);
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         assertThatThrownBy(() -> orderStatusService.updateStatus(1L, OrderStatus.SHIPPED))
                 .isInstanceOf(InvalidOrderStatusTransitionException.class);
@@ -158,7 +158,7 @@ class OrderServiceTest {
     @Test
     void updateStatus_confirmedToDelivered_throwsInvalidTransition() {
         order.setStatus(OrderStatus.CONFIRMED);
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         assertThatThrownBy(() -> orderStatusService.updateStatus(1L, OrderStatus.DELIVERED))
                 .isInstanceOf(InvalidOrderStatusTransitionException.class);
@@ -168,7 +168,7 @@ class OrderServiceTest {
     void updateStatus_backwardTransition_confirmedToPending_throwsInvalidTransition() {
         // بيتأكد إن مفيش رجوع للخلف في الـ state machine
         order.setStatus(OrderStatus.CONFIRMED);
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         assertThatThrownBy(() -> orderStatusService.updateStatus(1L, OrderStatus.PENDING))
                 .isInstanceOf(InvalidOrderStatusTransitionException.class);
@@ -182,7 +182,7 @@ class OrderServiceTest {
     @EnumSource(value = OrderStatus.class)
     void updateStatus_fromDelivered_alwaysThrows(OrderStatus targetStatus) {
         order.setStatus(OrderStatus.DELIVERED);
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         assertThatThrownBy(() -> orderStatusService.updateStatus(1L, targetStatus))
                 .isInstanceOf(InvalidOrderStatusTransitionException.class);
@@ -192,7 +192,7 @@ class OrderServiceTest {
     @EnumSource(value = OrderStatus.class)
     void updateStatus_fromCancelled_alwaysThrows(OrderStatus targetStatus) {
         order.setStatus(OrderStatus.CANCELLED);
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         assertThatThrownBy(() -> orderStatusService.updateStatus(1L, targetStatus))
                 .isInstanceOf(InvalidOrderStatusTransitionException.class);
@@ -208,7 +208,7 @@ class OrderServiceTest {
     @Test
     void updateStatus_sameStatusTransition_currentlyThrows() {
         order.setStatus(OrderStatus.CONFIRMED);
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         assertThatThrownBy(() -> orderStatusService.updateStatus(1L, OrderStatus.CONFIRMED))
                 .isInstanceOf(InvalidOrderStatusTransitionException.class);
@@ -220,7 +220,7 @@ class OrderServiceTest {
 
     @Test
     void updateStatus_orderNotFound_throwsOrderNotFoundException() {
-        when(orderRepository.findById(999L)).thenReturn(Optional.empty());
+        when(orderRepository.findByIdForUpdate(999L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> orderStatusService.updateStatus(999L, OrderStatus.CONFIRMED))
                 .isInstanceOf(OrderNotFoundException.class);
@@ -236,7 +236,7 @@ class OrderServiceTest {
     @Test
     void updateStatus_toShipped_publishesOrderShippedEvent() {
         order.setStatus(OrderStatus.PROCESSING);
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         orderStatusService.updateStatus(1L, OrderStatus.SHIPPED);
 
@@ -248,7 +248,7 @@ class OrderServiceTest {
     @Test
     void updateStatus_toConfirmed_doesNotPublishShippedEvent() {
         order.setStatus(OrderStatus.PENDING);
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         orderStatusService.updateStatus(1L, OrderStatus.CONFIRMED);
 
@@ -259,7 +259,7 @@ class OrderServiceTest {
     @Test
     void updateStatus_toCancelled_doesNotPublishAnyEvent() {
         order.setStatus(OrderStatus.PENDING);
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         orderStatusService.updateStatus(1L, OrderStatus.CANCELLED);
 
@@ -274,7 +274,7 @@ class OrderServiceTest {
     void updateStatus_responseContainsCorrectOrderFields() {
         order.setStatus(OrderStatus.PENDING);
         order.setTotalAmount(new java.math.BigDecimal("150.00"));
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         OrderResponse response = orderStatusService.updateStatus(1L, OrderStatus.CONFIRMED);
 

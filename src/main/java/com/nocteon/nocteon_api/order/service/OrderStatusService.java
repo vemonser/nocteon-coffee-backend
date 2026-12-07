@@ -149,7 +149,12 @@ public class OrderStatusService {
          */
         @Transactional
         public OrderResponse updateStatus(Long orderId, UpdateOrderStatusRequest request, String actor) {
-                Order order = orderRepository.findById(orderId)
+                // FOR UPDATE: the state machine is read-then-write. Two concurrent
+                // cancellations that both read CONFIRMED would both restock. The
+                // lock makes the second caller wait, read the committed CANCELLED
+                // and be refused below with a 409, so one transition, one history
+                // row and one restock survive.
+                Order order = orderRepository.findByIdForUpdate(orderId)
                                 .orElseThrow(OrderNotFoundException::new);
 
                 OrderStatus currentStatus = order.getStatus();

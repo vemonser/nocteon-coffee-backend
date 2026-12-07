@@ -9,6 +9,7 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -16,6 +17,8 @@ import com.nocteon.nocteon_api.order.entity.Order;
 import com.nocteon.nocteon_api.order.enums.OrderStatus;
 import com.nocteon.nocteon_api.payment.enums.PaymentMethod;
 import com.nocteon.nocteon_api.payment.enums.PaymentStatus;
+
+import jakarta.persistence.LockModeType;
 
 
 public interface OrderRepository extends JpaRepository<Order, Long> {
@@ -98,6 +101,25 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
                 @Param("userIds") Collection<Long> userIds);
 
         Optional<Order> findByIdAndUserId(Long id, Long userId);
+
+        /**
+         * The order, locked until the transaction commits.
+         *
+         * <p>The status machine is a read-then-write: it reads the current status,
+         * decides whether the move is legal, and only then writes. Without a lock,
+         * two cancellations both read CONFIRMED, both pass the check, and both
+         * restock — doubling the stock for one order. The row lock serializes
+         * them: the second caller waits, then reads the status the first one
+         * committed (CANCELLED) and is refused with a 409, so exactly one
+         * transition, one history row and one restock happen.
+         *
+         * <p>Return creation takes the same lock: the per-line cap is computed
+         * from the returns already recorded, so the read and the insert must be
+         * one serialized step or two returns can both fit under the cap.
+         */
+        @Lock(LockModeType.PESSIMISTIC_WRITE)
+        @Query("select o from Order o where o.id = :id")
+        Optional<Order> findByIdForUpdate(@Param("id") Long id);
 
         /**
          * Checkouts whose payment callback never arrived: still awaiting payment

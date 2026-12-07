@@ -64,7 +64,7 @@ class OrderStatusServiceTest {
 
     @Test
     void throwsWhenOrderDoesNotExist() {
-        when(orderRepository.findById(1L)).thenReturn(Optional.empty());
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> orderStatusService.updateStatus(1L, request(OrderStatus.CONFIRMED), "admin"))
                 .isInstanceOf(OrderNotFoundException.class);
@@ -82,7 +82,7 @@ class OrderStatusServiceTest {
     })
     void allowsValidTransitions(OrderStatus from, OrderStatus to) {
         Order order = Order.builder().id(1L).status(from).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
 
         orderStatusService.updateStatus(1L, request(to), "admin");
@@ -111,7 +111,7 @@ class OrderStatusServiceTest {
     })
     void rejectsInvalidTransitions(OrderStatus from, OrderStatus to) {
         Order order = Order.builder().id(1L).status(from).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         assertThatThrownBy(() -> orderStatusService.updateStatus(1L, request(to), "admin"))
                 .isInstanceOf(InvalidOrderStatusTransitionException.class);
@@ -124,7 +124,7 @@ class OrderStatusServiceTest {
     @Test
     void theRejectedTransitionSaysWhatItRefused() {
         Order order = Order.builder().id(1L).status(OrderStatus.DELIVERED).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         assertThatThrownBy(() -> orderStatusService.updateStatus(1L, request(OrderStatus.PENDING), "admin"))
                 .isInstanceOf(InvalidOrderStatusTransitionException.class)
@@ -139,7 +139,7 @@ class OrderStatusServiceTest {
     @Test
     void writesTheHistoryRowWithTheChange() {
         Order order = Order.builder().id(1L).status(OrderStatus.PENDING).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
 
         UpdateOrderStatusRequest request = request(OrderStatus.CONFIRMED);
@@ -161,7 +161,7 @@ class OrderStatusServiceTest {
     @Test
     void aCancellationNeedsAReason() {
         Order order = Order.builder().id(1L).status(OrderStatus.PENDING).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         // A cancellation with NO reason: the request is built by hand, because
         // the helper adds one.
@@ -177,7 +177,7 @@ class OrderStatusServiceTest {
     @Test
     void aCancellationKeepsItsReason() {
         Order order = Order.builder().id(1L).status(OrderStatus.PENDING).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
 
         UpdateOrderStatusRequest request = request(OrderStatus.CANCELLED);
@@ -191,7 +191,7 @@ class OrderStatusServiceTest {
     @Test
     void stampsTheShipmentWhenTheOrderIsShipped() {
         Order order = Order.builder().id(1L).status(OrderStatus.PROCESSING).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
 
         orderStatusService.updateStatus(1L, request(OrderStatus.SHIPPED), "admin");
@@ -203,7 +203,7 @@ class OrderStatusServiceTest {
     @Test
     void stampsTheDeliveryWhenTheOrderIsDelivered() {
         Order order = Order.builder().id(1L).status(OrderStatus.SHIPPED).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
 
         orderStatusService.updateStatus(1L, request(OrderStatus.DELIVERED), "admin");
@@ -214,7 +214,7 @@ class OrderStatusServiceTest {
     @Test
     void publishesOrderShippedEventOnlyWhenTransitioningToShipped() {
         Order order = Order.builder().id(1L).status(OrderStatus.PROCESSING).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
 
         orderStatusService.updateStatus(1L, request(OrderStatus.SHIPPED), "admin");
@@ -225,7 +225,7 @@ class OrderStatusServiceTest {
     @Test
     void doesNotPublishShippedEventForOtherTransitions() {
         Order order = Order.builder().id(1L).status(OrderStatus.PENDING).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
 
         orderStatusService.updateStatus(1L, request(OrderStatus.CONFIRMED), "admin");
@@ -236,7 +236,7 @@ class OrderStatusServiceTest {
     @Test
     void aCancellationRestocksWhatTheLedgerSaysTheOrderConsumed() {
         Order order = Order.builder().id(1L).status(OrderStatus.CONFIRMED).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
         // The ledger is the authority: it reports 3 units out of variant 7.
         when(inventoryMovementService.consumedByOrder(1L)).thenReturn(Map.of(7L, 3));
@@ -250,7 +250,7 @@ class OrderStatusServiceTest {
     @Test
     void aCancellationThatConsumedNoStockRestocksNothing() {
         Order order = Order.builder().id(1L).status(OrderStatus.PENDING).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
         // An unpaid order only reserved its units: the ledger has nothing to mirror.
         when(inventoryMovementService.consumedByOrder(1L)).thenReturn(Map.of());
@@ -267,7 +267,7 @@ class OrderStatusServiceTest {
         // a no-op that answers 200 hides a client that sent the wrong status,
         // and it would write a history row that says nothing happened.
         Order order = Order.builder().id(1L).status(OrderStatus.CONFIRMED).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         assertThatThrownBy(() -> orderStatusService.updateStatus(1L, request(OrderStatus.CONFIRMED), "admin"))
                 .isInstanceOf(InvalidOrderStatusTransitionException.class);
