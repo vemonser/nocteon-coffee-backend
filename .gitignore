@@ -52,3 +52,6 @@ CODE_REVIEW_CHANGES.md
 # Git worktrees for isolated feature development
 .worktrees/
 .superpowers/
+# Local quality-run output is evidence, not source. Its artifacts capture live
+# HTTP exchanges (login responses, bearer tokens), so it must never be tracked.
+.quality/
