@@ -3,6 +3,7 @@ package com.nocteon.nocteon_api.auth.config;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -11,6 +12,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import org.springframework.web.cors.CorsConfigurationSource;
 
 import com.nocteon.nocteon_api.auth.oauth2.CookieOAuth2AuthorizationRequestRepository;
@@ -94,6 +96,37 @@ public class SecurityConfig {
                 http
                                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                                 .csrf(AbstractHttpConfigurer::disable)
+                                // Browser-facing hardening. The API itself returns JSON, but
+                                // the same chain also serves the OAuth2 redirect and Swagger
+                                // UI, and a deployment may put a browser origin behind it. The
+                                // CSP keeps same-origin assets and inline styles/scripts (the
+                                // Angular bundle and Swagger UI need both) while forbidding
+                                // framing, plugins and cross-origin form posts. HSTS is only
+                                // emitted for requests Tomcat marks secure; Render terminates
+                                // TLS and server.forward-headers-strategy=native supplies that.
+                                .headers(headers -> {
+                                        headers.contentSecurityPolicy(csp -> csp.policyDirectives(
+                                                        "default-src 'self'; "
+                                                                        + "base-uri 'self'; "
+                                                                        + "object-src 'none'; "
+                                                                        + "frame-ancestors 'none'; "
+                                                                        + "form-action 'self'; "
+                                                                        + "img-src 'self' data:; "
+                                                                        + "font-src 'self' data:; "
+                                                                        + "style-src 'self' 'unsafe-inline'; "
+                                                                        + "script-src 'self' 'unsafe-inline'; "
+                                                                        + "connect-src 'self'"));
+                                        headers.referrerPolicy(referrer -> referrer
+                                                        .policy(ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN));
+                                        headers.permissionsPolicy(permissions -> permissions
+                                                        .policy("camera=(), geolocation=(), microphone=(), payment=(), usb=()"));
+                                        headers.httpStrictTransportSecurity(hsts -> hsts
+                                                        .maxAgeInSeconds(31_536_000)
+                                                        .includeSubDomains(true)
+                                                        .preload(false));
+                                        headers.frameOptions(frame -> frame.deny());
+                                        headers.contentTypeOptions(Customizer.withDefaults());
+                                })
                                 .sessionManagement(session -> session
                                                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                                 .exceptionHandling(exceptions -> exceptions
