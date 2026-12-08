@@ -106,11 +106,18 @@ public class SecurityConfig {
                                                                 "/login/oauth2/**",
                                                                 "/actuator/health",
                                                                 "/actuator/health/**",
-                                                                "/actuator/info",
+                                                                "/actuator/info")
+                                                .permitAll()
+                                                // API exploration is a development tool, not a
+                                                // public surface: it publishes every path and
+                                                // request schema, and tryItOut is enabled. The
+                                                // prod profile disables springdoc; this rule keeps
+                                                // a non-prod deployment from serving it anonymously.
+                                                .requestMatchers(
                                                                 "/v3/api-docs/**",
                                                                 "/swagger-ui/**",
                                                                 "/swagger-ui.html")
-                                                .permitAll()
+                                                .hasAuthority("audit:read")
                                                 // Metrics expose the JVM, connection-pool and
                                                 // database internals. They used to fall through to
                                                 // anyRequest().authenticated(), so a CUSTOMER token
