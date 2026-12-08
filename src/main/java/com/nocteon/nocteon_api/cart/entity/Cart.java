@@ -49,7 +49,12 @@ public class Cart extends BaseEntity {
     /**
      * Lifecycle state of the cart. Updated by CartService on mutations and by
      * OrderService when an order is created from the cart.
+     *
+     * <p>{@code @Builder.Default} is required: {@code @SuperBuilder} ignores a
+     * plain field initializer, so a builder-created cart used to insert NULL
+     * into the NOT NULL column and the first access failed (QA-102).
      */
+    @Builder.Default
     @Column(name = "status", nullable = false, length = 20)
     private String status = "ACTIVE";
 

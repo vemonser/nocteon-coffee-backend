@@ -44,7 +44,13 @@ public class CartService {
 
     private static final int LOW_STOCK_THRESHOLD = 5;
 
-    @Transactional(readOnly = true)
+    /**
+     * The caller's cart, created on first access.
+     *
+     * <p>NOT {@code readOnly}: a user with no cart row gets one written, and a
+     * read-only transaction makes that first INSERT fail (QA-102).
+     */
+    @Transactional
     public CartResponse getCart(UserPrincipal principal) {
         Cart cart = getOrCreateCart(principal.getUserId());
         return buildResponse(cart);
@@ -78,11 +84,17 @@ public class CartService {
                             existing.setQuantity(newQty);
                             cartItemRepository.save(existing);
                         },
-                        () -> cartItemRepository.save(CartItem.builder()
-                                .cart(cart)
-                                .productVariant(variant)
-                                .quantity(request.getQuantity())
-                                .build()));
+                        () -> {
+                            CartItem item = cartItemRepository.save(CartItem.builder()
+                                    .cart(cart)
+                                    .productVariant(variant)
+                                    .quantity(request.getQuantity())
+                                    .build());
+                            // buildResponse reads cart.getItems(); adding through
+                            // the owning collection is what makes a fresh cart's
+                            // response include the item it just accepted (QA-102).
+                            cart.getItems().add(item);
+                        });
 
         // Update last_activity_at so the dashboard's "last activity" and
         // abandoned-cart detection reflect real basket activity.
