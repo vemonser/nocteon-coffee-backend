@@ -23,6 +23,7 @@ import com.nocteon.nocteon_api.auth.dto.response.UserResponse;
 import com.nocteon.nocteon_api.auth.dto.response.UserActivityResponse;
 import com.nocteon.nocteon_api.auth.entity.User;
 import com.nocteon.nocteon_api.auth.entity.UserProfile;
+import com.nocteon.nocteon_api.auth.enums.Provider;
 import com.nocteon.nocteon_api.auth.enums.Role;
 import com.nocteon.nocteon_api.auth.repository.UserProfileRepository;
 import com.nocteon.nocteon_api.auth.repository.RoleRepository;
@@ -363,11 +364,20 @@ public class UserService {
 
         passwordValidator.validate(request.getPassword());
 
+        // QA-101: users.provider is NOT NULL and the builder left it null, so
+        // every create died on the constraint and the generic
+        // DataIntegrityViolation handler answered 409 "Duplicate entry".
+        // A dashboard-created account is always a local one.
+        String role = request.getRole() == null || request.getRole().isBlank()
+                ? Role.CUSTOMER.name()
+                : request.getRole();
+
         User user = User.builder()
                 .username(request.getUsername())
                 .email(email)
                 .password(passwordEncoder.encode(request.getPassword()))
-                .role(request.getRole())
+                .provider(Provider.LOCAL)
+                .role(role)
                 .enabled(true)
                 .isActive(true)
                 .build();
@@ -376,6 +386,7 @@ public class UserService {
                 .user(user)
                 .firstName(request.getFirstName())
                 .lastName(request.getLastName())
+                .phone(request.getPhone())
                 .build();
 
         user.setProfile(profile);
