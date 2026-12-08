@@ -111,6 +111,13 @@ public class SecurityConfig {
                                                                 "/swagger-ui/**",
                                                                 "/swagger-ui.html")
                                                 .permitAll()
+                                                // Metrics expose the JVM, connection-pool and
+                                                // database internals. They used to fall through to
+                                                // anyRequest().authenticated(), so a CUSTOMER token
+                                                // read the whole inventory. Only the staff roles
+                                                // that hold audit:read (ADMIN, MODERATOR) may.
+                                                .requestMatchers("/actuator/**")
+                                                .hasAuthority("audit:read")
                                                 .requestMatchers(HttpMethod.GET, PUBLIC_READ_PATHS)
                                                 .permitAll()
                                                 .requestMatchers(HttpMethod.POST,
