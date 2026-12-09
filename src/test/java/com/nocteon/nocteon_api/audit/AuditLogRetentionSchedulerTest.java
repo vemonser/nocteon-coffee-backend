@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.nocteon.nocteon_api.audit.config.AuditRetentionProperties;
 import com.nocteon.nocteon_api.audit.scheduler.AuditLogRetentionScheduler;
 import com.nocteon.nocteon_api.audit.service.AuditLogRetentionService;
+import com.nocteon.nocteon_api.common.scheduling.SchedulerLock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
@@ -41,6 +42,9 @@ class AuditLogRetentionSchedulerTest {
     @Mock
     private AuditLogRetentionService retentionService;
 
+    @Mock
+    private SchedulerLock schedulerLock;
+
     @InjectMocks
     private AuditLogRetentionScheduler scheduler;
 
@@ -56,6 +60,8 @@ class AuditLogRetentionSchedulerTest {
     @Test
     void runCallsTheServiceWhenEnabled() {
         when(properties.isEnabled()).thenReturn(true);
+        when(schedulerLock.tryAcquire(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
 
         scheduler.run();
 

@@ -1,9 +1,12 @@
 package com.nocteon.nocteon_api.ai.service;
 
+import java.time.Duration;
+
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import com.nocteon.nocteon_api.ai.dto.response.AiReindexResponse;
+import com.nocteon.nocteon_api.common.scheduling.SchedulerLock;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,7 +39,10 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class ProductIndexScheduler {
 
+    private static final String JOB = "nightly-ai-reindex";
+
     private final AiSearchService aiSearchService;
+    private final SchedulerLock schedulerLock;
 
     @Scheduled(cron = "0 0 3 * * *")
     public void nightlyReindex() {
@@ -51,9 +57,17 @@ public class ProductIndexScheduler {
                 return;
             }
 
-            AiReindexResponse result = aiSearchService.reindexAll();
-            log.info("Nightly AI reindex: indexed={}, skipped={}, took={}ms",
-                    result.getIndexed(), result.getSkipped(), result.getDurationMs());
+            if (!schedulerLock.tryAcquire(JOB, Duration.ofHours(1))) {
+                log.debug("Nightly AI reindex is running on another instance, skipping this tick");
+                return;
+            }
+            try {
+                AiReindexResponse result = aiSearchService.reindexAll();
+                log.info("Nightly AI reindex: indexed={}, skipped={}, took={}ms",
+                        result.getIndexed(), result.getSkipped(), result.getDurationMs());
+            } finally {
+                schedulerLock.release(JOB);
+            }
         } catch (Exception e) {
             log.warn("Nightly AI reindex failed: {}", e.getMessage());
         }

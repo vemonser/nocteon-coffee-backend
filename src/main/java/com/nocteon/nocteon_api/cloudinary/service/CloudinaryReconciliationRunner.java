@@ -4,6 +4,8 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import lombok.extern.slf4j.Slf4j;
+
 /**
  * Manual, opt-in diagnostic entry point for Cloudinary orphan reconciliation.
  *
@@ -13,6 +15,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>Usage: {@code cloudinary.reconcile.enabled=true ./mvnw spring-boot:run}
  */
+@Slf4j
 @Component
 @ConditionalOnProperty(name = "cloudinary.reconcile.enabled", havingValue = "true")
 public class CloudinaryReconciliationRunner implements CommandLineRunner {
@@ -27,16 +30,16 @@ public class CloudinaryReconciliationRunner implements CommandLineRunner {
     public void run(String... args) {
         CloudinaryReconciliationService.ReconciliationReport report = service.runDiagnostic();
         if (!report.complete()) {
-            System.err.println("Cloudinary reconciliation INCOMPLETE: " + report.error());
+            log.error("Cloudinary reconciliation INCOMPLETE: {}", report.error());
             return;
         }
-        System.out.println("Cloudinary reconciliation (dry-run): " + report.totalAssetsScanned()
-                + " assets scanned, " + report.referencedPublicIdCount() + " referenced, "
-                + report.candidateCount() + " candidates (grace " + report.gracePeriodHours() + "h).");
+        log.info("Cloudinary reconciliation (dry-run): {} assets scanned, {} referenced, {} candidates (grace {}h).",
+                report.totalAssetsScanned(), report.referencedPublicIdCount(),
+                report.candidateCount(), report.gracePeriodHours());
         for (int i = 0; i < report.candidatePublicIds().size(); i++) {
-            System.out.println("  CANDIDATE: " + report.candidatePublicIds().get(i)
-                    + "  " + report.candidateUrls().get(i));
+            log.info("  CANDIDATE: {}  {}", report.candidatePublicIds().get(i),
+                    report.candidateUrls().get(i));
         }
-        System.out.println("No deletions performed. Review candidates manually before any cleanup.");
+        log.info("No deletions performed. Review candidates manually before any cleanup.");
     }
 }

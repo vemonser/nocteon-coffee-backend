@@ -124,6 +124,51 @@ class OrderDashboardUserFilterIntegrationTest {
                 .andExpect(jsonPath("$.data.total").value(1));
     }
 
+    /**
+     * An empty value is "no filter", not a bogus id: the query must behave like
+     * the parameter was absent, never like it silently matched nothing or
+     * everything because the binder turned it into null twice.
+     */
+    @Test
+    void anEmptyUserIdIsTreatedAsNoFilter() throws Exception {
+        // The database is seeded, so "the whole book" is not the fixture count.
+        // Compare against the same query with no parameter: an empty value must
+        // behave exactly like an absent one, not like a filter on null.
+        String withoutParam = mockMvc.perform(get("/api/dashboard/orders")
+                        .param("page", "0")
+                        .param("size", "10")
+                        .with(user("admin").authorities(DASHBOARD, ORDER_READ)))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        int totalWithoutParam = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(withoutParam)
+                .path("data")
+                .path("totalElements")
+                .asInt();
+
+        mockMvc.perform(get("/api/dashboard/orders")
+                        .param("page", "0")
+                        .param("size", "10")
+                        .param("userId", "")
+                        .with(user("admin").authorities(DASHBOARD, ORDER_READ)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(totalWithoutParam));
+    }
+
+    /** A non-numeric id is a client error, not the whole book and not an empty page. */
+    @Test
+    void aNonNumericUserIdIsA400() throws Exception {
+        mockMvc.perform(get("/api/dashboard/orders")
+                        .param("page", "0")
+                        .param("size", "10")
+                        .param("userId", "not-a-number")
+                        .with(user("admin").authorities(DASHBOARD, ORDER_READ)))
+                .andExpect(status().isBadRequest());
+    }
+
     // ─── fixtures ────────────────────────────────────────────────────────────
 
     private Long insertCustomer(String tag) {

@@ -24,7 +24,10 @@ import com.nocteon.nocteon_api.audit.enums.AuditAction;
 import com.nocteon.nocteon_api.audit.repository.AuditLogRepository;
 import com.nocteon.nocteon_api.audit.scheduler.AuditLogRetentionScheduler;
 import com.nocteon.nocteon_api.audit.service.AuditLogRetentionService;
+import com.nocteon.nocteon_api.common.scheduling.SchedulerLock;
 import com.nocteon.nocteon_api.support.TestJwtKeys;
+
+import static org.mockito.Mockito.mock;
 
 /**
  * Retention against the real database.
@@ -173,7 +176,7 @@ class AuditLogRetentionIntegrationTest {
         disabled.setDays(DAYS);
         disabled.setBatchSize(BATCH_SIZE);
 
-        new AuditLogRetentionScheduler(disabled, retentionService).run();
+        new AuditLogRetentionScheduler(disabled, retentionService, mock(SchedulerLock.class)).run();
 
         assertThat(countOwnRows()).isEqualTo(OLD_ROWS + 3);
         assertThat(countOlderThanHorizon()).isEqualTo(OLD_ROWS);

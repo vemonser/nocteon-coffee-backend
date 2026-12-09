@@ -1,8 +1,11 @@
 package com.nocteon.nocteon_api.mail.service;
 
+import java.time.Duration;
+
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import com.nocteon.nocteon_api.common.scheduling.SchedulerLock;
 import com.nocteon.nocteon_api.mail.config.MailProperties;
 
 import lombok.RequiredArgsConstructor;
@@ -32,8 +35,11 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class EmailRetryScheduler {
 
+    private static final String JOB = "email-retry";
+
     private final TransactionalEmailService emailService;
     private final MailProperties mailProperties;
+    private final SchedulerLock schedulerLock;
 
     @Scheduled(fixedDelay = 60_000)
     public void run() {
@@ -42,6 +48,14 @@ public class EmailRetryScheduler {
             return;
         }
 
-        emailService.retryPendingEmails();
+        if (!schedulerLock.tryAcquire(JOB, Duration.ofSeconds(55))) {
+            log.debug("Email retry is running on another instance, skipping this tick");
+            return;
+        }
+        try {
+            emailService.retryPendingEmails();
+        } finally {
+            schedulerLock.release(JOB);
+        }
     }
 }

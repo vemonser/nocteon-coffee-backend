@@ -1,0 +1,18 @@
+title = "Nocteon secret scan"
+
+[extend]
+# Keep gitleaks' built-in provider rules (AWS, GitHub, Google, JWT, ...) and
+# add the project's allowlist on top.
+useDefault = true
+
+[allowlist]
+description = "Documented demo and fixture values that are not credentials"
+regexes = [
+  '''Admin@123''',
+  '''password: postgres''',
+]
+paths = [
+  '''src/test/resources/.*''',
+  '''docker-compose.*\.yml''',
+  '''\.quality/runs/.*''',
+]

@@ -41,6 +41,9 @@ build/
 !/docs/ai-build-guide.md
 !/docs/ai-build-guide-ar.md
 !/docs/seed.md
+!/docs/DASHBOARD-SURFACE-CONTRACT.md
+!/docs/SECRET-ROTATION.md
+!/docs/BOOT-UPGRADE-PLAN.md
 ### VS Code ###
 .vscode/
 .env

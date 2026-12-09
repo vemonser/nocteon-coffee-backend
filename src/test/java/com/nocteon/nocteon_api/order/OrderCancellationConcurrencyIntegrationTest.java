@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -220,6 +221,20 @@ class OrderCancellationConcurrencyIntegrationTest {
     @Test
     void tenConcurrentCancellationsProduceOneTransitionAndOneRestock() throws Exception {
         assertOneWinner(10);
+    }
+
+    // ─── N = 32: a deadlock fails the test instead of hanging the build ──
+
+    /**
+     * The same race at a burst size closer to a real dashboard selection. The
+     * 120 s ceiling turns a lock convoy or a deadlock into a test failure; the
+     * per-future 60 s timeout in {@link #cancelConcurrently(Long, int)} catches
+     * a stuck request first.
+     */
+    @Test
+    @Timeout(value = 120, unit = TimeUnit.SECONDS)
+    void thirtyTwoConcurrentCancellationsLeaveOneWinnerWithoutADeadlock() throws Exception {
+        assertOneWinner(32);
     }
 
     // ─── the bulk path ───────────────────────────────────────────────────

@@ -1,8 +1,11 @@
 package com.nocteon.nocteon_api.mail.scheduler;
 
+import java.time.Duration;
+
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import com.nocteon.nocteon_api.common.scheduling.SchedulerLock;
 import com.nocteon.nocteon_api.mail.config.MailProperties;
 import com.nocteon.nocteon_api.mail.service.AbandonedCartNotificationService;
 
@@ -35,8 +38,11 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class AbandonedCartScheduler {
 
+    private static final String JOB = "abandoned-cart";
+
     private final MailProperties mailProperties;
     private final AbandonedCartNotificationService notificationService;
+    private final SchedulerLock schedulerLock;
 
     @Scheduled(cron = "0 0 * * * *")
     public void detectAndNotify() {
@@ -45,8 +51,15 @@ public class AbandonedCartScheduler {
             return;
         }
 
-        int notified = notificationService.notifyAbandonedCarts();
-
-        log.info("Abandoned-cart pass finished, notified={}", notified);
+        if (!schedulerLock.tryAcquire(JOB, Duration.ofMinutes(55))) {
+            log.debug("Abandoned-cart scan is running on another instance, skipping this tick");
+            return;
+        }
+        try {
+            int notified = notificationService.notifyAbandonedCarts();
+            log.info("Abandoned-cart pass finished, notified={}", notified);
+        } finally {
+            schedulerLock.release(JOB);
+        }
     }
 }

@@ -1,10 +1,13 @@
 package com.nocteon.nocteon_api.audit.scheduler;
 
+import java.time.Duration;
+
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import com.nocteon.nocteon_api.audit.config.AuditRetentionProperties;
 import com.nocteon.nocteon_api.audit.service.AuditLogRetentionService;
+import com.nocteon.nocteon_api.common.scheduling.SchedulerLock;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,8 +42,11 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class AuditLogRetentionScheduler {
 
+    private static final String JOB = "audit-log-retention";
+
     private final AuditRetentionProperties properties;
     private final AuditLogRetentionService retentionService;
+    private final SchedulerLock schedulerLock;
 
     @Scheduled(cron = "0 30 3 * * *")
     public void run() {
@@ -49,6 +55,14 @@ public class AuditLogRetentionScheduler {
             return;
         }
 
-        retentionService.runRetention();
+        if (!schedulerLock.tryAcquire(JOB, Duration.ofHours(1))) {
+            log.debug("Audit log retention is running on another instance, skipping this tick");
+            return;
+        }
+        try {
+            retentionService.runRetention();
+        } finally {
+            schedulerLock.release(JOB);
+        }
     }
 }

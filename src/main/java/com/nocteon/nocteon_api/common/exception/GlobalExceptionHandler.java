@@ -240,31 +240,74 @@ public class GlobalExceptionHandler {
 
         // ─── 409: Conflict ─────────────────────────────────────────────────────
 
+        /**
+         * Turn a database integrity refusal into the sentence the operator can act on.
+         *
+         * <p>Before this, every violation that was not a slug or a foreign key answered
+         * "Duplicate entry" — including a CHECK refusal, a NOT NULL the builder forgot,
+         * and a unique violation on an order number. The text is chosen by the
+         * constraint the database named, not by the first word that happens to match.
+         *
+         * <p>PostgreSQL puts the constraint in the root cause message
+         * ({@code duplicate key value violates unique constraint "users_email_key"}),
+         * which is the only signal available through Spring's exception. The branches
+         * are ordered from the most specific, because a constraint name may contain
+         * another branch's word.
+         */
         @ExceptionHandler(DataIntegrityViolationException.class)
         public ResponseEntity<ApiResponse<Void>> handleDataIntegrityViolation(
                         DataIntegrityViolationException ex) {
                 Locale locale = LocaleContextHolder.getLocale();
-                String rootMessage = ex.getRootCause() != null
+                String rootMessage = ex.getRootCause() != null && ex.getRootCause().getMessage() != null
                                 ? ex.getRootCause().getMessage()
-                                : ex.getMessage();
+                                : ex.getMessage() == null ? "" : ex.getMessage();
+                String lower = rootMessage.toLowerCase(Locale.ROOT);
+
                 String messageKey;
-                if (rootMessage != null
-                                && rootMessage.toLowerCase(java.util.Locale.ROOT).contains("foreign key")) {
+                if (lower.contains("foreign key") || lower.contains("is still referenced")) {
                         // A hard delete refused because something still references the row — most
                         // commonly a permanent delete of a category, origin or farm that products
-                        // still point at. This must be checked before the slug/translation branches:
-                        // a foreign-key message names tables and constraints, which can contain
-                        // those words for unrelated reasons.
+                        // still point at. Checked before the unique branches: a foreign-key message
+                        // names tables and constraints, which can contain another branch's word.
                         messageKey = "error.delete.referenced";
-                } else if (rootMessage != null && rootMessage.contains("slug")) {
-                        messageKey = "error.duplicate.slug";
+                } else if (lower.contains("not-null") || lower.contains("null value in column")) {
+                        messageKey = "error.data.incomplete";
+                } else if (lower.contains("check constraint")) {
+                        messageKey = "error.data.invalid";
+                } else if (lower.contains("unique") || lower.contains("duplicate key")) {
+                        messageKey = uniqueConstraintKey(lower);
                 } else {
-                        messageKey = "error.duplicate.entry";
+                        // Nothing about a raw integrity failure is a "duplicate entry". A
+                        // conflict the operator can retry is the closest true sentence.
+                        messageKey = "error.conflict";
                 }
 
                 String message = messageSource.getMessage(messageKey, null, messageKey, locale);
                 return ResponseEntity.status(HttpStatus.CONFLICT)
                                 .body(ApiResponse.error(message, null));
+        }
+
+        /** The unique-violation sentence, by the constraint/column the database named. */
+        private static String uniqueConstraintKey(String lower) {
+                if (lower.contains("users_email") || lower.contains("email_key")) {
+                        return "error.duplicate.email";
+                }
+                if (lower.contains("username")) {
+                        return "error.duplicate.username";
+                }
+                if (lower.contains("order_number")) {
+                        return "error.duplicate.orderNumber";
+                }
+                if (lower.contains("sku")) {
+                        return "error.duplicate.sku";
+                }
+                if (lower.contains("promo_codes_code") || lower.contains("promo_code")) {
+                        return "error.duplicate.promoCode";
+                }
+                if (lower.contains("slug")) {
+                        return "error.duplicate.slug";
+                }
+                return "error.duplicate.entry";
         }
 
         // ─── Custom API Exceptions ─────────────────────────────────────────────

@@ -331,6 +331,10 @@ class BulkOrderStatusIntegrationTest {
         }
 
         private String body(List<Long> ids, String status, String note) {
+                return body(ids, status, note, null);
+        }
+
+        private String body(List<Long> ids, String status, String note, String reason) {
                 StringBuilder json = new StringBuilder("{\"ids\":[");
                 for (int index = 0; index < ids.size(); index++) {
                         if (index > 0) {
@@ -342,11 +346,51 @@ class BulkOrderStatusIntegrationTest {
                 if (note != null) {
                         json.append(",\"note\":\"").append(note).append('"');
                 }
+                if (reason != null) {
+                        json.append(",\"reason\":\"").append(reason).append('"');
+                }
                 return json.append('}').toString();
         }
 
         /** The principal the security filter chain would build from this user. */
         private UserPrincipal principalOf(User user) {
                 return UserPrincipal.create(userRepository.findById(user.getId()).orElseThrow());
+        }
+
+        /**
+         * QA-032 / BLA-022, bulk path: the dashboard's bulk cancellation used to
+         * be impossible because the body had no reason field at all — every row
+         * was refused with "A cancellation needs a reason." The shared reason now
+         * travels with the batch.
+         */
+        @Test
+        void aBulkCancellationCarriesTheMandatoryReason() throws Exception {
+                mockMvc.perform(put(PATH)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(body(List.of(pending.getId()), "CANCELLED", null,
+                                                "Customer asked to cancel"))
+                                .with(user(principalOf(admin))))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.data[0].success").value(true));
+
+                assertThat(statusOf(pending)).isEqualTo("CANCELLED");
+                assertThat(jdbcTemplate.queryForObject(
+                                "select cancellation_reason from orders where id = ?",
+                                String.class, pending.getId()))
+                                .isEqualTo("Customer asked to cancel");
+        }
+
+        @Test
+        void aBulkCancellationWithoutAReasonIsRefusedPerRow() throws Exception {
+                mockMvc.perform(put(PATH)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(body(List.of(pending.getId()), "CANCELLED", null, null))
+                                .with(user(principalOf(admin))))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.data[0].success").value(false))
+                                .andExpect(jsonPath("$.data[0].message")
+                                                .value(org.hamcrest.Matchers.containsString("reason")));
+
+                assertThat(statusOf(pending)).isEqualTo("PENDING");
         }
 }

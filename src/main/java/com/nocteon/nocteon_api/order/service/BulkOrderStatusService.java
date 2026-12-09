@@ -52,7 +52,9 @@ import lombok.extern.slf4j.Slf4j;
  *       The call itself is a 200.</li>
  * </ol>
  *
- * <p>{@code notifyCustomer} is never set: it belongs with a single order,
+ * <p>{@code reason} is copied to every row: a bulk CANCELLED needs the same
+ * mandatory reason the single endpoint needs, and one shared reason is the
+ * only thing the batch can honestly carry. {@code notifyCustomer} is never set: it belongs with a single order,
  * where the caller writes the note the mail quotes. The bulk path has one
  * shared note for the whole batch, so nothing is mailed from here — the admin
  * can still open an order and tell its customer.
@@ -131,6 +133,12 @@ public class BulkOrderStatusService {
                                 : request.getNote());
                 // Deliberately false: see the class comment.
                 rowRequest.setNotifyCustomer(false);
+                // The cancellation rule is the single endpoint's: a CANCELLED row
+                // without a reason is refused. The bulk body now carries the same
+                // reason for every row, so a bulk cancellation is possible at all.
+                rowRequest.setReason(request.getReason() == null || request.getReason().isBlank()
+                                ? null
+                                : request.getReason());
 
                 List<BulkStatusResultResponse> results = new ArrayList<>(ids.size());
                 for (Long id : ids) {

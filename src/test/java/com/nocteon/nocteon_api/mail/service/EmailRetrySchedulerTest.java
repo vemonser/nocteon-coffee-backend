@@ -10,6 +10,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.nocteon.nocteon_api.common.scheduling.SchedulerLock;
 import com.nocteon.nocteon_api.mail.config.MailProperties;
 
 /**
@@ -28,6 +29,9 @@ class EmailRetrySchedulerTest {
     @Mock
     private MailProperties mailProperties;
 
+    @Mock
+    private SchedulerLock schedulerLock;
+
     @InjectMocks
     private EmailRetryScheduler scheduler;
 
@@ -43,6 +47,8 @@ class EmailRetrySchedulerTest {
     @Test
     void anEnabledWorkerDrainsTheQueue() {
         when(mailProperties.isRetryEnabled()).thenReturn(true);
+        when(schedulerLock.tryAcquire(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
 
         scheduler.run();
 

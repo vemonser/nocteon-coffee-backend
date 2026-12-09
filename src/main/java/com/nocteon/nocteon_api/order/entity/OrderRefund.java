@@ -31,10 +31,10 @@ import lombok.Setter;
  * THAT a refund happened, never HOW MUCH. The net paid of an order cannot be
  * computed without the amount, so the amount lives here.
  *
- * <p>{@code gatewayReference} is null while the refund is a MANUAL one: the
- * store returns the money outside the gateway, and the row records that it
- * is still owed. The gateway call is not implemented (the contract in
- * ORDERS_CONTRACT.md names it as a gap).
+ * <p>{@code gatewayReference} holds the gateway's own reference when the
+ * refund was executed through the payment gateway (Paymob); it is null only
+ * for refunds recorded manually outside the gateway. The gateway call is
+ * wired in via {@code PaymentService.refund}.
  */
 @Entity
 @Table(name = "order_refunds")

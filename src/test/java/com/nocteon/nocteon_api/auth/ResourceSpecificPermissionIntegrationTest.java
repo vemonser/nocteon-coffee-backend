@@ -1,5 +1,6 @@
 package com.nocteon.nocteon_api.auth;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -203,5 +204,32 @@ class ResourceSpecificPermissionIntegrationTest {
         jdbcTemplate.update("DELETE FROM product_options WHERE slug LIKE ?", slugPattern);
         jdbcTemplate.update(
                 "DELETE FROM audit_logs WHERE entity_slug LIKE ?", slugPattern);
+    }
+
+    /**
+     * The owner decision of 2026-12-07: MODERATOR does not manage shipping zones
+     * or product options. The dashboard must not show those buttons to a
+     * moderator, or they answer 403. This pins the data the UI reads.
+     */
+    @Test
+    void moderatorDoesNotHoldZoneOrOptionManagementButAdminDoes() {
+        assertThat(jdbcTemplate.queryForList(
+                "select permission from public.role_permissions where role_name = 'MODERATOR' "
+                        + "and (permission like 'shipping_zone:%' or permission like 'product_option:%')",
+                String.class))
+                .as("MODERATOR must not manage zones or options")
+                .isEmpty();
+
+        assertThat(jdbcTemplate.queryForList(
+                "select permission from public.role_permissions where role_name = 'ADMIN' "
+                        + "and permission like 'shipping_zone:%'",
+                String.class))
+                .hasSize(4);
+
+        assertThat(jdbcTemplate.queryForList(
+                "select permission from public.role_permissions where role_name = 'ADMIN' "
+                        + "and permission like 'product_option:%'",
+                String.class))
+                .hasSize(4);
     }
 }

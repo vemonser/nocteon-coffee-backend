@@ -16,7 +16,7 @@ public class HashUtil {
             byte[] hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
             return Base64.getEncoder().encodeToString(hash);
         } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException(e);
+            throw new IllegalStateException("SHA-256 is required by the JVM but is unavailable", e);
         }
     }
 }

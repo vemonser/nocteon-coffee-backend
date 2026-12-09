@@ -31,15 +31,19 @@ import lombok.RequiredArgsConstructor;
 /**
  * The refunds of an order.
  *
- * <p>WHAT THIS DOES NOT DO: it does not return the money. The payment
- * gateway has no refund call wired into this service, so the refund is
- * RECORDED — the amount, the reason, who did it — and the order's payment
- * status becomes REFUNDED. The row says the refund is MANUAL until a gateway
- * reference is written, so nobody believes the customer already has the
- * money back.
+ * <p>Each refund is executed against the payment gateway (Paymob) before it is
+ * recorded: {@link PaymentService#refund} is called with the payment and the
+ * amount, and the gateway's own reference is stored on the row. A refund row
+ * therefore means the money has actually gone back. If the gateway refuses,
+ * a {@link com.nocteon.nocteon_api.payment.exception.RefundFailedException}
+ * is raised (and audited as a failure) and no row is written.
  *
  * <p>The amount matters: without it the net paid of an order cannot be
  * computed, and a `REFUNDED` flag says only THAT a refund happened.
+ *
+ * <p>{@code isManual()} on {@link com.nocteon.nocteon_api.order.entity.OrderRefund}
+ * is retained for backward compatibility but is effectively always false now,
+ * because every recorded refund carries a gateway reference.
  */
 @Service
 @RequiredArgsConstructor

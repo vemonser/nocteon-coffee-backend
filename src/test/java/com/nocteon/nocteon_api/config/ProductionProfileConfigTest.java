@@ -17,7 +17,10 @@ import com.nocteon.nocteon_api.support.TestJwtKeys;
  * The prod profile is what Render activates. These assertions keep the noisy SQL
  * bind logging (PII) and the public API explorer out of production.
  */
-@SpringBootTest(classes = NocteonApiApplication.class, webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@SpringBootTest(
+        classes = NocteonApiApplication.class,
+        webEnvironment = SpringBootTest.WebEnvironment.NONE,
+        properties = "nocteon.prod-guard.enabled=false")
 @ActiveProfiles("prod")
 class ProductionProfileConfigTest {
 

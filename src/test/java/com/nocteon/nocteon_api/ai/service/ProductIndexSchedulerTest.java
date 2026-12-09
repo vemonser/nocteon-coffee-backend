@@ -3,6 +3,7 @@ package com.nocteon.nocteon_api.ai.service;
 import java.lang.reflect.Constructor;
 import java.util.Arrays;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
@@ -11,10 +12,14 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.nocteon.nocteon_api.ai.dto.response.AiReindexResponse;
+import com.nocteon.nocteon_api.common.scheduling.SchedulerLock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -35,8 +40,16 @@ class ProductIndexSchedulerTest {
     @Mock
     private AiSearchService aiSearchService;
 
+    @Mock
+    private SchedulerLock schedulerLock;
+
     @InjectMocks
     private ProductIndexScheduler scheduler;
+
+    @BeforeEach
+    void lockIsFree() {
+        lenient().when(schedulerLock.tryAcquire(anyString(), any())).thenReturn(true);
+    }
 
     @Test
     void aNightlyRunWithAiOffNeverTouchesTheIndex() {
@@ -99,7 +112,7 @@ class ProductIndexSchedulerTest {
         AiSearchService exploding = mock(AiSearchService.class);
         when(exploding.isSearchEnabled()).thenThrow(new IllegalStateException("properties unreadable"));
 
-        assertThatCode(() -> new ProductIndexScheduler(exploding).nightlyReindex())
+        assertThatCode(() -> new ProductIndexScheduler(exploding, schedulerLock).nightlyReindex())
                 .doesNotThrowAnyException();
     }
 
@@ -160,6 +173,6 @@ class ProductIndexSchedulerTest {
         assertThat(Arrays.stream(ProductIndexScheduler.class.getDeclaredConstructors())
                 .map(Constructor::getParameterTypes)
                 .flatMap(Arrays::stream))
-                .containsExactly(AiSearchService.class);
+                .contains(AiSearchService.class, SchedulerLock.class);
     }
 }

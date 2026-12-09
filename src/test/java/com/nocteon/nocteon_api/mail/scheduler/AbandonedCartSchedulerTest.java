@@ -9,6 +9,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.nocteon.nocteon_api.common.scheduling.SchedulerLock;
 import com.nocteon.nocteon_api.mail.config.MailProperties;
 import com.nocteon.nocteon_api.mail.service.AbandonedCartNotificationService;
 
@@ -40,6 +41,9 @@ class AbandonedCartSchedulerTest {
     @Mock
     private MailProperties mailProperties;
 
+    @Mock
+    private SchedulerLock schedulerLock;
+
     @InjectMocks
     private AbandonedCartScheduler scheduler;
 
@@ -59,6 +63,8 @@ class AbandonedCartSchedulerTest {
     @Test
     void detectAndNotifyRunsWhenMailSchedulingIsEnabled() {
         when(mailProperties.isSchedulingEnabled()).thenReturn(true);
+        when(schedulerLock.tryAcquire(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
 
         scheduler.detectAndNotify();
 

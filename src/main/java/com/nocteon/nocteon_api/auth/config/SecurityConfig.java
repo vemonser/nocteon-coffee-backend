@@ -2,14 +2,15 @@ package com.nocteon.nocteon_api.auth.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
-
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
@@ -33,6 +34,40 @@ import lombok.RequiredArgsConstructor;
 @EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
+
+        /**
+         * The API answers JSON, never HTML, so no script or style should ever
+         * run from a response. There is no HTML document to which a nonce or a
+         * hash could bind, which is why removing {@code 'unsafe-inline'} is the
+         * strongest available step here rather than adding one.
+         */
+        private static final String API_CSP =
+                        "default-src 'none'; "
+                                        + "base-uri 'none'; "
+                                        + "object-src 'none'; "
+                                        + "frame-ancestors 'none'; "
+                                        + "form-action 'none'; "
+                                        + "upgrade-insecure-requests";
+
+        /**
+         * Swagger UI is the one HTML surface the API serves. Its bundle needs
+         * inline styles and its bootstrap script is inline, so the relaxed
+         * policy lives on this chain only — never on the JSON API. A nonce or a
+         * hash would break on every springdoc upgrade; the separation is the
+         * durable boundary.
+         */
+        private static final String SWAGGER_CSP =
+                        "default-src 'self'; "
+                                        + "base-uri 'self'; "
+                                        + "object-src 'none'; "
+                                        + "frame-ancestors 'none'; "
+                                        + "form-action 'self'; "
+                                        + "img-src 'self' data:; "
+                                        + "font-src 'self' data:; "
+                                        + "style-src 'self' 'unsafe-inline'; "
+                                        + "script-src 'self' 'unsafe-inline'; "
+                                        + "connect-src 'self'; "
+                                        + "upgrade-insecure-requests";
 
         private final JwtAuthFilter jwtAuthFilter;
         private final CustomOAuth2UserService customOAuth2UserService;
@@ -91,42 +126,41 @@ public class SecurityConfig {
                 return new RateLimitFilter(rateLimiterService, clientIpResolver);
         }
 
+        /**
+         * The API explorer, on its own chain so it can keep the inline policy
+         * Swagger UI needs without weakening the JSON API. The chain still
+         * requires the staff {@code audit:read} authority (SEC-101).
+         */
         @Bean
+        @Order(1)
+        public SecurityFilterChain swaggerSecurityFilterChain(HttpSecurity http) throws Exception {
+                http
+                                .securityMatcher(
+                                                "/v3/api-docs/**",
+                                                "/swagger-ui/**",
+                                                "/swagger-ui.html")
+                                .cors(cors -> cors.configurationSource(corsConfigurationSource))
+                                .csrf(AbstractHttpConfigurer::disable)
+                                .headers(headers -> hardeningHeaders(headers, SWAGGER_CSP))
+                                .sessionManagement(session -> session
+                                                .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                                .exceptionHandling(exceptions -> exceptions
+                                                .authenticationEntryPoint(restAuthenticationEntryPoint)
+                                                .accessDeniedHandler(restAccessDeniedHandler))
+                                .authorizeHttpRequests(auth -> auth
+                                                .anyRequest().hasAuthority("audit:read"))
+                                .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+                                .addFilterAfter(rateLimitFilter(), JwtAuthFilter.class);
+                return http.build();
+        }
+
+        @Bean
+        @Order(2)
         public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
                 http
                                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                                 .csrf(AbstractHttpConfigurer::disable)
-                                // Browser-facing hardening. The API itself returns JSON, but
-                                // the same chain also serves the OAuth2 redirect and Swagger
-                                // UI, and a deployment may put a browser origin behind it. The
-                                // CSP keeps same-origin assets and inline styles/scripts (the
-                                // Angular bundle and Swagger UI need both) while forbidding
-                                // framing, plugins and cross-origin form posts. HSTS is only
-                                // emitted for requests Tomcat marks secure; Render terminates
-                                // TLS and server.forward-headers-strategy=native supplies that.
-                                .headers(headers -> {
-                                        headers.contentSecurityPolicy(csp -> csp.policyDirectives(
-                                                        "default-src 'self'; "
-                                                                        + "base-uri 'self'; "
-                                                                        + "object-src 'none'; "
-                                                                        + "frame-ancestors 'none'; "
-                                                                        + "form-action 'self'; "
-                                                                        + "img-src 'self' data:; "
-                                                                        + "font-src 'self' data:; "
-                                                                        + "style-src 'self' 'unsafe-inline'; "
-                                                                        + "script-src 'self' 'unsafe-inline'; "
-                                                                        + "connect-src 'self'"));
-                                        headers.referrerPolicy(referrer -> referrer
-                                                        .policy(ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN));
-                                        headers.permissionsPolicy(permissions -> permissions
-                                                        .policy("camera=(), geolocation=(), microphone=(), payment=(), usb=()"));
-                                        headers.httpStrictTransportSecurity(hsts -> hsts
-                                                        .maxAgeInSeconds(31_536_000)
-                                                        .includeSubDomains(true)
-                                                        .preload(false));
-                                        headers.frameOptions(frame -> frame.deny());
-                                        headers.contentTypeOptions(Customizer.withDefaults());
-                                })
+                                .headers(headers -> hardeningHeaders(headers, API_CSP))
                                 .sessionManagement(session -> session
                                                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                                 .exceptionHandling(exceptions -> exceptions
@@ -141,11 +175,8 @@ public class SecurityConfig {
                                                                 "/actuator/health/**",
                                                                 "/actuator/info")
                                                 .permitAll()
-                                                // API exploration is a development tool, not a
-                                                // public surface: it publishes every path and
-                                                // request schema, and tryItOut is enabled. The
-                                                // prod profile disables springdoc; this rule keeps
-                                                // a non-prod deployment from serving it anonymously.
+                                                // The explorer lives on the @Order(1) chain above;
+                                                // this matcher is the fail-closed backstop.
                                                 .requestMatchers(
                                                                 "/v3/api-docs/**",
                                                                 "/swagger-ui/**",
@@ -208,10 +239,28 @@ public class SecurityConfig {
                                                                 .userService(customOAuth2UserService))
                                                 .successHandler(oAuth2SuccessHandler)
                                                 .failureHandler(oAuth2FailureHandler))
-
                                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
                                 .addFilterAfter(rateLimitFilter(), JwtAuthFilter.class)
                                 .addFilterAfter(userActivityTrackingFilter, RateLimitFilter.class);
                 return http.build();
+        }
+
+        /**
+         * The headers every response carries. CSP is the only per-chain value:
+         * HSTS stays secure-request-only, which the Render proxy satisfies through
+         * {@code server.forward-headers-strategy=native}.
+         */
+        private static void hardeningHeaders(HeadersConfigurer<HttpSecurity> headers, String csp) {
+                headers.contentSecurityPolicy(policy -> policy.policyDirectives(csp));
+                headers.referrerPolicy(referrer -> referrer
+                                .policy(ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN));
+                headers.permissionsPolicy(permissions -> permissions
+                                .policy("camera=(), geolocation=(), microphone=(), payment=(), usb=()"));
+                headers.httpStrictTransportSecurity(hsts -> hsts
+                                .maxAgeInSeconds(31_536_000)
+                                .includeSubDomains(true)
+                                .preload(false));
+                headers.frameOptions(frame -> frame.deny());
+                headers.contentTypeOptions(Customizer.withDefaults());
         }
 }

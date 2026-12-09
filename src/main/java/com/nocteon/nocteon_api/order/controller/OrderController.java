@@ -308,10 +308,10 @@ public class OrderController {
         /**
          * Record a refund.
          *
-         * <p>The money is NOT returned by this call: the gateway has no refund
-         * wired in, so the refund is recorded and the order's payment status
-         * becomes REFUNDED. The row says the refund is MANUAL until a gateway
-         * reference is written.
+         * <p>The money is returned through the payment gateway (Paymob) before the
+         * row is written: {@code PaymentService.refund} is invoked with the payment
+         * and the amount, and its gateway reference is stored on the refund. A
+         * refund row therefore means the customer has the money back.
          */
         @PostMapping("/dashboard/orders/{id}/refund")
         @PreAuthorize("hasAuthority('order:update')")

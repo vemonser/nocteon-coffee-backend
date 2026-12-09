@@ -48,7 +48,7 @@ public class TokenBlacklistService {
             }
             return sb.toString();
         } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException("SHA-256 algorithm not available", e);
+            throw new IllegalStateException("SHA-256 is required by the JVM but is unavailable", e);
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.nocteon.nocteon_api.common.config;
 
 import java.util.concurrent.Executor;
+import java.util.concurrent.ThreadPoolExecutor;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,6 +21,10 @@ public class AsyncConfig {
         executor.setThreadNamePrefix("notif-");
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(30);
+        // A full queue must not fail the request that tried to enqueue: the
+        // caller runs the task instead (backpressure), which is the behaviour
+        // an OTP mail needs when a burst fills the pool.
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
         executor.initialize();
         return executor;
     }
@@ -33,6 +38,10 @@ public class AsyncConfig {
         executor.setThreadNamePrefix("email-");
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(30);
+        // A full queue must not fail the request that tried to enqueue: the
+        // caller runs the task instead (backpressure), which is the behaviour
+        // an OTP mail needs when a burst fills the pool.
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
         executor.initialize();
         return executor;
     }

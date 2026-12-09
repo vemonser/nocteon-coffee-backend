@@ -34,6 +34,7 @@ import com.nocteon.nocteon_api.order.repository.OrderRepository;
 import com.nocteon.nocteon_api.payment.dto.request.PaymobCallbackRequest;
 import com.nocteon.nocteon_api.payment.dto.request.PaymobTransactionObj;
 import com.nocteon.nocteon_api.payment.entity.Payment;
+import com.nocteon.nocteon_api.payment.exception.PaymentGatewayException;
 import com.nocteon.nocteon_api.payment.exception.RefundFailedException;
 import com.nocteon.nocteon_api.payment.enums.PaymentStatus;
 import com.nocteon.nocteon_api.payment.repository.PaymentRepository;
@@ -355,12 +356,11 @@ public class PaymentService {
         Map<String, Object> body = new HashMap<>();
         body.put("api_key", apiKey);
 
-        Map<String, Object> response = (Map<String, Object>) restTemplate.postForObject(
-                "https://accept.paymob.com/api/auth/tokens",
-                body, Map.class);
+        Map<String, Object> response = postForMap(
+                "https://accept.paymob.com/api/auth/tokens", body);
 
         if (response == null || response.get("token") == null) {
-            throw new IllegalStateException("Failed to obtain Paymob auth token");
+            throw new PaymentGatewayException("Paymob did not return an auth token.");
         }
         return (String) response.get("token");
     }
@@ -377,12 +377,11 @@ public class PaymentService {
         body.put("merchant_order_id", "order-" + order.getId() + "-attempt-" + attemptNumber);
         body.put("items", List.of());
 
-        Map<String, Object> response = (Map<String, Object>) restTemplate.postForObject(
-                "https://accept.paymob.com/api/ecommerce/orders",
-                body, Map.class);
+        Map<String, Object> response = postForMap(
+                "https://accept.paymob.com/api/ecommerce/orders", body);
 
         if (response == null || response.get("id") == null) {
-            throw new IllegalStateException("Failed to create Paymob order");
+            throw new PaymentGatewayException("Paymob did not return an order id.");
         }
         return response.get("id").toString();
     }
@@ -417,13 +416,29 @@ public class PaymentService {
         body.put("currency", "EGP");
         body.put("integration_id", Integer.parseInt(integrationId));
 
-        Map<String, Object> response = (Map<String, Object>) restTemplate.postForObject(
-                "https://accept.paymob.com/api/acceptance/payment_keys",
-                body, Map.class);
+        Map<String, Object> response = postForMap(
+                "https://accept.paymob.com/api/acceptance/payment_keys", body);
 
         if (response == null || response.get("token") == null) {
-            throw new IllegalStateException("Failed to obtain Paymob payment key");
+            throw new PaymentGatewayException("Paymob did not return a payment key.");
         }
         return (String) response.get("token");
+    }
+
+    /**
+     * One Paymob POST, with the transport failure translated.
+     *
+     * <p>{@code RestTemplate} throws {@code RestClientException} for a refused
+     * connection or a timeout. Letting it reach the catch-all produced a 500
+     * with "An unexpected error occurred" — the buyer retried nothing and the
+     * log blamed the app. 502 says "the provider is unavailable; try again".
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> postForMap(String url, Map<String, Object> body) {
+        try {
+            return (Map<String, Object>) restTemplate.postForObject(url, body, Map.class);
+        } catch (RestClientException ex) {
+            throw new PaymentGatewayException("The payment gateway could not be reached.", ex);
+        }
     }
 }
