@@ -130,7 +130,7 @@ class CheckoutStockBehaviourTest {
      */
     private com.nocteon.nocteon_api.product.service.InventoryMovementService inventoryService() {
         return new com.nocteon.nocteon_api.product.service.InventoryMovementService(
-                variantRepository, movementRepository,
+                variantRepository, mock(org.springframework.jdbc.core.JdbcTemplate.class), movementRepository,
                 mock(com.nocteon.nocteon_api.audit.service.AuditLogService.class));
     }
 
@@ -544,7 +544,7 @@ class CheckoutStockBehaviourTest {
     }
 
     private void stubCartFor(UserPrincipal principal, Cart cart) {
-        when(cartRepository.findByUserId(principal.getUserId()))
+        when(cartRepository.findByUserIdForUpdate(principal.getUserId()))
                 .thenReturn(Optional.of(cart));
     }
 
@@ -630,6 +630,10 @@ class CheckoutStockBehaviourTest {
 
         when(paymentRepository.findByProviderOrderIdForUpdate(String.valueOf(providerOrderId)))
                 .thenReturn(Optional.of(payment));
+        // The handler locks the order row before touching its state; this
+        // harness has no database, so the lock returns the payment's order.
+        lenient().when(orderRepository.findByIdForUpdate(payment.getOrder().getId()))
+                .thenReturn(Optional.of(payment.getOrder()));
 
         realPaymentService.handleCallback(paymobHmac(txn), payload);
     }

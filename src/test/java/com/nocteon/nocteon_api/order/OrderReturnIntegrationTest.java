@@ -554,6 +554,35 @@ class OrderReturnIntegrationTest {
         assertThat(variantRepository.findStockById(variant.getId())).isEqualTo(7);
     }
 
+    @Test
+    void aReturnOnANonDeliveredOrderIsRefused() {
+        order.setStatus(OrderStatus.CONFIRMED);
+        orderRepository.saveAndFlush(order);
+
+        assertThatThrownBy(() -> returnService.create(
+                order.getId(), request(1, null), admin.getEmail()))
+                .isInstanceOf(InvalidReturnException.class)
+                .hasMessage("error.return.orderNotDelivered");
+    }
+
+    @Test
+    void approvingAReturnAfterTheOrderWasCancelledIsRefused() {
+        OrderReturnResponse created = returnService.create(
+                order.getId(), request(1, null), admin.getEmail());
+
+        order.setStatus(OrderStatus.CANCELLED);
+        orderRepository.saveAndFlush(order);
+
+        assertThatThrownBy(() -> returnService.decide(
+                order.getId(), created.getId(), ReturnStatus.APPROVED, admin.getEmail()))
+                .isInstanceOf(InvalidReturnException.class)
+                .hasMessage("error.return.orderCancelled");
+
+        assertThat(variantRepository.findStockById(variant.getId()))
+                .as("the refused approval moved no stock")
+                .isEqualTo(7);
+    }
+
     // ─── fixtures ────────────────────────────────────────────────────────────
 
     private CreateReturnRequest request(int quantity, String note) {

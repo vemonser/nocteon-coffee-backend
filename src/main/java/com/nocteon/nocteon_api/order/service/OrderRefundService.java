@@ -72,7 +72,7 @@ public class OrderRefundService {
          */
         @Transactional(noRollbackFor = { InvalidRefundException.class, RefundFailedException.class })
         public OrderRefundResponse refund(Long orderId, CreateRefundRequest request, String actor) {
-                Order order = orderRepository.findById(orderId)
+                Order order = orderRepository.findByIdForUpdate(orderId)
                                 .orElseThrow(OrderNotFoundException::new);
 
                 try {
@@ -127,7 +127,7 @@ public class OrderRefundService {
                 }
 
                 Payment payment = paymentRepository
-                                .findFirstByOrderIdOrderByAttemptNumberDesc(orderId)
+                                .findFirstByOrderIdAndStatusOrderByPaidAtDesc(orderId, PaymentStatus.PAID)
                                 .orElse(null);
 
                 if (payment == null) {
@@ -236,7 +236,8 @@ public class OrderRefundService {
          */
         private BigDecimal paidAmount(Order order) {
                 return paymentRepository
-                                .findFirstByOrderIdOrderByAttemptNumberDesc(order.getId())
+                                .findFirstByOrderIdAndStatusOrderByPaidAtDesc(
+                                                order.getId(), PaymentStatus.PAID)
                                 .map(Payment::getAmount)
                                 .orElse(order.getTotalAmount());
         }

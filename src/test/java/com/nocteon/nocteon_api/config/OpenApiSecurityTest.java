@@ -82,4 +82,25 @@ class OpenApiSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("Swagger UI")));
     }
+
+    @Test
+    void anonymousCallersCannotReadTheYamlDocument() throws Exception {
+        mockMvc.perform(get("/v3/api-docs.yaml"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void aCustomerTokenCannotReadTheYamlDocument() throws Exception {
+        mockMvc.perform(get("/v3/api-docs.yaml")
+                        .with(user("customer").authorities(ORDER_READ)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void aStaffTokenWithAuditReadCanReadTheYamlDocument() throws Exception {
+        mockMvc.perform(get("/v3/api-docs.yaml")
+                        .with(user("admin").authorities(AUDIT_READ)))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("openapi:")));
+    }
 }

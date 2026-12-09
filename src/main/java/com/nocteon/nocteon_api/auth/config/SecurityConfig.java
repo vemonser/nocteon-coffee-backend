@@ -137,6 +137,7 @@ public class SecurityConfig {
                 http
                                 .securityMatcher(
                                                 "/v3/api-docs/**",
+                                                "/v3/api-docs.yaml",
                                                 "/swagger-ui/**",
                                                 "/swagger-ui.html")
                                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
@@ -179,6 +180,7 @@ public class SecurityConfig {
                                                 // this matcher is the fail-closed backstop.
                                                 .requestMatchers(
                                                                 "/v3/api-docs/**",
+                                                                "/v3/api-docs.yaml",
                                                                 "/swagger-ui/**",
                                                                 "/swagger-ui.html")
                                                 .hasAuthority("audit:read")

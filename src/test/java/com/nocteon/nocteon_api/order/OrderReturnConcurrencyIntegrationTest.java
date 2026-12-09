@@ -205,7 +205,7 @@ class OrderReturnConcurrencyIntegrationTest {
     @Test
     void twoConcurrentReturnsOfTwoOnATwoUnitLineReturnTwoUnitsInTotal() throws Exception {
         ProductVariant variant = variant(5);
-        Order order = confirmedOrder(variant, 2);
+        Order order = deliveredOrder(variant, 2);
         long itemId = jdbcTemplate.queryForObject(
                 "select id from order_items where order_id = ?", Long.class, order.getId());
 
@@ -299,12 +299,12 @@ class OrderReturnConcurrencyIntegrationTest {
         return variant;
     }
 
-    private Order confirmedOrder(ProductVariant variant, int quantity) {
+    private Order deliveredOrder(ProductVariant variant, int quantity) {
         Order order = orderRepository.save(Order.builder()
                 .orderNumber("ORD-RET-CONC-" + suffix)
                 .user(customer)
                 .address(address)
-                .status(OrderStatus.CONFIRMED)
+                .status(OrderStatus.DELIVERED)
                 .paymentMethod(PaymentMethod.CASH_ON_DELIVERY)
                 .paymentStatus(PaymentStatus.PENDING)
                 .totalAmount(variant.getPrice().multiply(BigDecimal.valueOf(quantity)))
@@ -317,7 +317,7 @@ class OrderReturnConcurrencyIntegrationTest {
                 .unitPrice(variant.getPrice())
                 .totalPrice(variant.getPrice().multiply(BigDecimal.valueOf(quantity)))
                 .build());
-        orderStatusService.recordCreation(order, OrderStatus.CONFIRMED, "system");
+        orderStatusService.recordCreation(order, OrderStatus.DELIVERED, "system");
         orderIds.add(order.getId());
         return order;
     }

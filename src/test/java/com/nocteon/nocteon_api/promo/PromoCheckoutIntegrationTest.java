@@ -511,13 +511,16 @@ class PromoCheckoutIntegrationTest {
     }
 
     private void deliverFailureWebhook(long orderId) throws Exception {
+        long amountCents = orderRepository.findById(orderId).orElseThrow()
+                .getTotalAmount().multiply(BigDecimal.valueOf(100)).longValue();
+
         String body = """
                 {
                   "type": "TRANSACTION",
                   "obj": {
                     "id": 990075,
                     "success": false,
-                    "amount_cents": 10000,
+                    "amount_cents": %d,
                     "currency": "EGP",
                     "is_refunded": false,
                     "is_voided": false,
@@ -536,18 +539,18 @@ class PromoCheckoutIntegrationTest {
                     "source_data": { "pan": "", "sub_type": "", "type": "" }
                   }
                 }
-                """.formatted(orderId);
+                """.formatted(amountCents, orderId);
 
         mockMvc.perform(post("/api/orders/payment/webhook")
-                        .param("hmac", failureHmac(orderId))
+                        .param("hmac", failureHmac(orderId, amountCents))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk());
     }
 
     /** Mirrors PaymentService.verifyHmac for the failure payload above. */
-    private static String failureHmac(long orderId) {
-        String raw = "10000"
+    private static String failureHmac(long orderId, long amountCents) {
+        String raw = amountCents
                 + "2026-12-07T20:35:58"
                 + "EGP"
                 + true

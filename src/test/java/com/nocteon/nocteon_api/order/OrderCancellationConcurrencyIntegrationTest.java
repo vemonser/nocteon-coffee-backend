@@ -41,6 +41,7 @@ import com.nocteon.nocteon_api.category.entity.Category;
 import com.nocteon.nocteon_api.category.repository.CategoryRepository;
 import com.nocteon.nocteon_api.order.entity.Order;
 import com.nocteon.nocteon_api.order.entity.OrderItem;
+import com.nocteon.nocteon_api.order.dto.request.UpdateOrderStatusRequest;
 import com.nocteon.nocteon_api.order.enums.OrderStatus;
 import com.nocteon.nocteon_api.order.repository.OrderItemRepository;
 import com.nocteon.nocteon_api.order.repository.OrderRepository;
@@ -405,6 +406,41 @@ class OrderCancellationConcurrencyIntegrationTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    /**
+     * F-04: cancelling an order that already consumed its units must not free
+     * the reservations another PENDING order owns.
+     */
+    @Test
+    void cancellingAConsumedOrderDoesNotReleaseAnotherOrdersReservation() throws Exception {
+        ProductVariant variant = variant("reservation", 10);
+
+        Order pending = savedOrder(variant, 4, OrderStatus.PENDING);
+        assertThat(reserve(variant.getId(), 4)).isEqualTo(1);
+
+        Order confirmed = savedOrder(variant, 3, OrderStatus.CONFIRMED);
+        assertThat(reserve(variant.getId(), 3)).isEqualTo(1);
+        assertThat(inventoryService.consumeForOrder(variant.getId(), 3, "buyer", confirmed.getId()))
+                .isNotNull();
+
+        assertThat(reservedOf(variant)).isEqualTo(4);
+
+        UpdateOrderStatusRequest request = new UpdateOrderStatusRequest();
+        request.setStatus(OrderStatus.CANCELLED);
+        request.setReason("test cancellation");
+        orderStatusService.updateStatus(confirmed.getId(), request, "admin");
+
+        assertThat(reservedOf(variant))
+                .as("the other PENDING order still owns its 4 reserved units")
+                .isEqualTo(4);
+    }
+
+    private int reservedOf(ProductVariant variant) {
+        Integer reserved = jdbcTemplate.queryForObject(
+                "select reserved_quantity from product_variants where id = ?",
+                Integer.class, variant.getId());
+        return reserved == null ? 0 : reserved;
     }
 
     // ─── fixtures ────────────────────────────────────────────────────────

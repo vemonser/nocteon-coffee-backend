@@ -182,12 +182,13 @@ public class OrderStatusService {
                 int restockedUnits = 0;
                 if (newStatus == OrderStatus.CANCELLED) {
                         order.setCancellationReason(request.getReason());
-                        // Before releaseStock: that one hands the RESERVATION back
-                        // (a no-op for units already consumed), this one puts the
-                        // CONSUMED units back. An order can be in both states at
-                        // once only across its lines, never for one line.
-                        restockedUnits = restockConsumedStock(order, request.getReason(), actor);
-                        releaseStock(order);
+                        // Read the ledger ONCE, before the restock writes new
+                        // ORDER_CANCELLED rows. `releaseStock` must not free a
+                        // reservation this order already consumed: the global
+                        // reservedQuantity belongs to OTHER pending orders.
+                        Map<Long, Integer> consumed = inventoryMovementService.consumedByOrder(order.getId());
+                        restockedUnits = restockConsumedStock(consumed, order, request.getReason(), actor);
+                        releaseStock(order, consumed);
                 } else if (newStatus == OrderStatus.SHIPPED) {
                         if (order.getShippedAt() == null) {
                                 order.setShippedAt(Instant.now());
@@ -284,8 +285,7 @@ public class OrderStatusService {
          *
          * @return the units put back, or {@code 0} when nothing was consumed
          */
-        private int restockConsumedStock(Order order, String reason, String actor) {
-                Map<Long, Integer> consumed = inventoryMovementService.consumedByOrder(order.getId());
+        private int restockConsumedStock(Map<Long, Integer> consumed, Order order, String reason, String actor) {
                 if (consumed.isEmpty()) {
                         return 0;
                 }
@@ -298,11 +298,25 @@ public class OrderStatusService {
                 return units;
         }
 
-        /** Give the reserved stock back to the shelf. */
-        private void releaseStock(Order order) {
+        /**
+         * Release only what this order still holds.
+         *
+         * <p>{@code consumeStock} already decremented the global reserved
+         * counter for the units this order consumed. Releasing the full ordered
+         * quantity would therefore subtract reservations that other PENDING
+         * orders own, letting a third checkout promise stock twice.
+         */
+        private void releaseStock(Order order, Map<Long, Integer> consumed) {
+                Map<Long, Integer> ordered = new LinkedHashMap<>();
                 for (var item : order.getItems()) {
-                        variantRepository.releaseStock(item.getProductVariant().getId(), item.getQuantity());
+                        ordered.merge(item.getProductVariant().getId(), item.getQuantity(), Integer::sum);
                 }
+                ordered.forEach((variantId, quantity) -> {
+                        int stillReserved = quantity - consumed.getOrDefault(variantId, 0);
+                        if (stillReserved > 0) {
+                                variantRepository.releaseStock(variantId, stillReserved);
+                        }
+                });
         }
 
         // ─── the audit rows ──────────────────────────────────────────────────

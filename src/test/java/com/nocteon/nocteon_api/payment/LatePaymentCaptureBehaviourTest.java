@@ -107,6 +107,7 @@ class LatePaymentCaptureBehaviourTest {
 
         when(paymentRepository.findByProviderOrderIdForUpdate("74")).thenReturn(Optional.of(payment));
         when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderRepository.findByIdForUpdate(ORDER_ID)).thenReturn(Optional.of(order));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
 
         deliverSuccessWebhook();
@@ -137,8 +138,8 @@ class LatePaymentCaptureBehaviourTest {
         OrderRefundService refundService = new OrderRefundService(
                 orderRepository, refundRepository, paymentRepository, gatewayService, auditLogService);
 
-        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
-        when(paymentRepository.findFirstByOrderIdOrderByAttemptNumberDesc(ORDER_ID))
+        when(paymentRepository.findFirstByOrderIdAndStatusOrderByPaidAtDesc(
+                ORDER_ID, PaymentStatus.PAID))
                 .thenReturn(Optional.of(payment));
         when(refundRepository.findByOrderIdOrderByCreatedAtAsc(ORDER_ID)).thenReturn(List.of());
         when(gatewayService.refund(payment, new BigDecimal("250.00"))).thenReturn("REF-LATE-1");

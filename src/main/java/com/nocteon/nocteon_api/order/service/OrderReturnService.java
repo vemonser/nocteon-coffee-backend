@@ -103,6 +103,12 @@ public class OrderReturnService {
             // cancelled order would restock units the store still has.
             throw new InvalidReturnException("error.return.orderCancelled");
         }
+        if (order.getStatus() != OrderStatus.DELIVERED) {
+            // Only goods that reached the customer can come back. A PENDING or
+            // CONFIRMED order has not left the store; approving a return on it
+            // would create stock nobody shipped.
+            throw new InvalidReturnException("error.return.orderNotDelivered");
+        }
 
         Map<Long, OrderItem> orderItems = new LinkedHashMap<>();
         for (OrderItem item : order.getItems()) {
@@ -206,12 +212,15 @@ public class OrderReturnService {
         if (decision != ReturnStatus.APPROVED && decision != ReturnStatus.REJECTED) {
             throw new InvalidReturnException("error.return.unknownDecision");
         }
-        if (!orderRepository.existsById(orderId)) {
-            throw new OrderNotFoundException();
+        // Lock the order as well as the return: a cancellation that commits
+        // between the two would otherwise let an approval restock an order
+        // that already had its units returned by the cancellation.
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(OrderNotFoundException::new);
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            throw new InvalidReturnException("error.return.orderCancelled");
         }
 
-        // FOR UPDATE: a second concurrent approval waits here, then reads the
-        // status the first one committed and returns without restocking.
         OrderReturn orderReturn = returnRepository.findByIdForUpdate(returnId)
                 .filter(row -> row.getOrder() != null && orderId.equals(row.getOrder().getId()))
                 .orElseThrow(ReturnNotFoundException::new);

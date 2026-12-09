@@ -5,6 +5,8 @@ import java.util.List;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import lombok.RequiredArgsConstructor;
 
@@ -30,7 +32,12 @@ public class SchedulerLock {
      * <p>The {@code ON CONFLICT ... WHERE locked_until < now()} is the whole
      * race: PostgreSQL serialises the conflicting update, so exactly one caller
      * gets a returned row.
+     *
+     * <p>The new transaction commits the lease immediately, so a job that is
+     * itself {@code @Transactional} cannot hold the lock row uncommitted and
+     * let a second instance re-acquire it.
      */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean tryAcquire(String name, Duration lease) {
         List<String> acquired = jdbcTemplate.queryForList(
                 "insert into scheduler_locks (name, locked_until) "
@@ -44,6 +51,7 @@ public class SchedulerLock {
     }
 
     /** Give the lease back immediately; the next tick may run on any instance. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void release(String name) {
         jdbcTemplate.update(
                 "update scheduler_locks set locked_until = now() where name = ?", name);

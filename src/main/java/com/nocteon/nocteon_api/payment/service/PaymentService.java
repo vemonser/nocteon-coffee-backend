@@ -26,7 +26,9 @@ import org.springframework.web.client.RestTemplate;
 
 import com.nocteon.nocteon_api.audit.enums.AuditAction;
 import com.nocteon.nocteon_api.audit.service.AuditLogService;
+import com.nocteon.nocteon_api.common.exception.notFound.OrderNotFoundException;
 import com.nocteon.nocteon_api.notifications.event.LatePaymentCapturedEvent;
+import com.nocteon.nocteon_api.notifications.event.PaymentFailedEvent;
 import com.nocteon.nocteon_api.notifications.event.PaymentSucceededEvent;
 import com.nocteon.nocteon_api.order.entity.Order;
 import com.nocteon.nocteon_api.order.enums.OrderStatus;
@@ -139,13 +141,38 @@ public class PaymentService {
             return;
         }
 
-        if (payment.getStatus() == PaymentStatus.PAID || payment.getStatus() == PaymentStatus.FAILED) {
+        // A signed webhook for a different amount is not this payment. The
+        // signature proves Paymob sent it; the amount proves which attempt it
+        // belongs to.
+        if (txn.getAmountCents() != null && payment.getAmount() != null
+                && txn.getAmountCents()
+                        != payment.getAmount().multiply(BigDecimal.valueOf(100)).longValue()) {
+            log.warn("Webhook amount {} does not match payment {} amount {}; ignoring",
+                    txn.getAmountCents(), payment.getId(), payment.getAmount());
+            return;
+        }
+
+        if (payment.getStatus() == PaymentStatus.PAID) {
             log.info("Payment {} already processed with status {}, ignoring duplicate webhook",
                     payment.getId(), payment.getStatus());
             return;
         }
+        if (payment.getStatus() == PaymentStatus.FAILED && !txn.isSuccess()) {
+            log.info("Payment {} already failed, ignoring duplicate failure webhook", payment.getId());
+            return;
+        }
+        // A pending callback is not a failure: the buyer may still pay, and
+        // cancelling here released stock for a sale that can still happen.
+        if (!txn.isSuccess() && txn.isPending()) {
+            log.info("Payment {} is still pending at the gateway; no state change", payment.getId());
+            return;
+        }
 
-        Order order = payment.getOrder();
+        // The order row is the serialization point. Two attempts on one order
+        // lock different payment rows; without this lock a later failure could
+        // cancel an order an earlier attempt already paid.
+        Order order = orderRepository.findByIdForUpdate(payment.getOrder().getId())
+                .orElseThrow(OrderNotFoundException::new);
         boolean orderTerminal = order.getStatus() == OrderStatus.CANCELLED
                 || order.getStatus() == OrderStatus.DELIVERED;
         PaymentStatus orderPaymentStatusBefore = order.getPaymentStatus();
@@ -171,23 +198,38 @@ public class PaymentService {
                 log.warn("Late success webhook for terminal order {} (status {}). "
                         + "Payment recorded as PAID, order left untouched — ops alerted, refund required.",
                         order.getId(), order.getStatus());
+            } else if (orderPaymentStatusBefore == PaymentStatus.PAID) {
+                // Another attempt already captured this order. Record the second
+                // capture and alert; do not move the status or consume stock.
+                auditLateCapture(order, payment, orderPaymentStatusBefore);
+                eventPublisher.publishEvent(new LatePaymentCapturedEvent(
+                        order.getId(), payment.getAmount(), order.getStatus().name()));
+                log.warn("Second capture for order {} on payment {}; refund required",
+                        order.getId(), payment.getId());
             } else {
-                order.setStatus(OrderStatus.CONFIRMED);
+                // Never regress a manually advanced order. The state machine
+                // owns CONFIRMED -> PROCESSING -> SHIPPED; the payment only
+                // completes a PENDING checkout.
+                if (order.getStatus() == OrderStatus.PENDING) {
+                    order.setStatus(OrderStatus.CONFIRMED);
+                }
                 order.setPaymentStatus(PaymentStatus.PAID);
                 // The units are consumed through InventoryMovementService, so
-                // the payment writes its stock movement (FE-13) in the same
-                // transaction as the payment row: a webhook that fails half way
-                // leaves neither.
-                order.getItems().forEach(item -> {
-                    ProductVariant variant = item.getProductVariant();
-                    InventoryMovementService.StockChange change = inventoryService.consumeForOrder(
-                            variant.getId(), item.getQuantity(), "system:payment-webhook", order.getId());
-                    if (change != null && change.crossedReorderThreshold(variant.getReorderThreshold())) {
-                        eventPublisher.publishEvent(new com.nocteon.nocteon_api.notifications.event.StockChangedEvent(
-                                variant.getId(), variant.getProduct().getSlug(), variant.getSku(),
-                                change.before(), change.after(), variant.getReorderThreshold()));
-                    }
-                });
+                // the payment writes its stock movement in the same transaction
+                // as the payment row. A second success must not consume twice:
+                // the ledger says whether this order already took its units.
+                if (inventoryService.consumedByOrder(order.getId()).isEmpty()) {
+                    order.getItems().forEach(item -> {
+                        ProductVariant variant = item.getProductVariant();
+                        InventoryMovementService.StockChange change = inventoryService.consumeForOrder(
+                                variant.getId(), item.getQuantity(), "system:payment-webhook", order.getId());
+                        if (change != null && change.crossedReorderThreshold(variant.getReorderThreshold())) {
+                            eventPublisher.publishEvent(new com.nocteon.nocteon_api.notifications.event.StockChangedEvent(
+                                    variant.getId(), variant.getProduct().getSlug(), variant.getSku(),
+                                    change.before(), change.after(), variant.getReorderThreshold()));
+                        }
+                    });
+                }
                 eventPublisher.publishEvent(new PaymentSucceededEvent(order.getId(), payment.getAmount()));
             }
 
@@ -195,29 +237,25 @@ public class PaymentService {
             payment.setStatus(PaymentStatus.FAILED);
             payment.setFailureReason(
                     txn.getData() != null ? txn.getData().getMessage() : "Payment failed");
-            if (!orderTerminal) {
+            if (!orderTerminal
+                    && orderPaymentStatusBefore != PaymentStatus.PAID
+                    && order.getStatus() == OrderStatus.PENDING) {
                 order.setStatus(OrderStatus.CANCELLED);
                 order.setPaymentStatus(PaymentStatus.FAILED);
-
-                order.getItems().forEach(item -> {
-                    ProductVariant variant = item.getProductVariant();
-                    variantRepository.releaseStock(variant.getId(), item.getQuantity());
-                });
+                order.getItems().forEach(item -> variantRepository.releaseStock(
+                        item.getProductVariant().getId(), item.getQuantity()));
+                // BR-035: this order will never be paid, so its promo stops
+                // counting. A paid order's redemption is not released.
+                promoCodeService.releaseRedemption(order.getId());
             } else {
-                // Already dead: record the payment failure, but the stock that a
-                // previous cancellation restored must not be restored twice.
-                log.warn("Failure webhook for already-terminal order {} (status {}). "
-                        + "Payment marked FAILED, stock left untouched.",
-                        order.getId(), order.getStatus());
+                log.warn("Failure webhook for order {} (status {}, payment {}) — order left untouched",
+                        order.getId(), order.getStatus(), orderPaymentStatusBefore);
             }
-            // BR-035: the order will never be paid, so its promo redemption must
-            // stop counting against the caps. Idempotent: the sweep may have
-            // released it already.
-            promoCodeService.releaseRedemption(order.getId());
         }
 
-        if (payment.getStatus() == com.nocteon.nocteon_api.payment.enums.PaymentStatus.FAILED) {
-            eventPublisher.publishEvent(new com.nocteon.nocteon_api.notifications.event.PaymentFailedEvent(order.getId(), payment.getAmount()));
+        if (payment.getStatus() == PaymentStatus.FAILED
+                && order.getPaymentStatus() != PaymentStatus.PAID) {
+            eventPublisher.publishEvent(new PaymentFailedEvent(order.getId(), payment.getAmount()));
         }
 
         paymentRepository.save(payment);
@@ -260,6 +298,10 @@ public class PaymentService {
 
     private boolean verifyHmac(PaymobTransactionObj txn, String receivedHmac) {
         try {
+            if (hmacSecret == null || hmacSecret.isBlank()) {
+                log.error("PAYMOB_HMAC_SECRET is not configured; refusing every payment webhook");
+                return false;
+            }
             StringBuilder sb = new StringBuilder();
             sb.append(txn.getAmountCents());
             sb.append(txn.getCreatedAt());

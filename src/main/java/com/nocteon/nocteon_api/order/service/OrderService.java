@@ -79,7 +79,7 @@ public class OrderService {
         @Transactional
         public OrderPaymentResponse createOrder(CreateOrderRequest request, UserPrincipal principal) {
 
-                Cart cart = cartRepository.findByUserId(principal.getUserId())
+                Cart cart = cartRepository.findByUserIdForUpdate(principal.getUserId())
                                 .orElseThrow(CartEmptyException::new);
 
                 if (cart.getItems().isEmpty()) {

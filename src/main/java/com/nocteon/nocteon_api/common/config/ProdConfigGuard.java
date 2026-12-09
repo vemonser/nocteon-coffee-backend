@@ -32,6 +32,7 @@ public class ProdConfigGuard {
     private final String datasourceUrl;
     private final String datasourcePassword;
     private final String corsOrigins;
+    private final String paymobHmacSecret;
 
     /**
      * Test-only escape hatch. The prod-profile smoke test boots the context with
@@ -44,10 +45,12 @@ public class ProdConfigGuard {
     public ProdConfigGuard(
             @Value("${spring.datasource.url:}") String datasourceUrl,
             @Value("${spring.datasource.password:}") String datasourcePassword,
-            @Value("${CORS_ALLOWED_ORIGINS:}") String corsOrigins) {
+            @Value("${CORS_ALLOWED_ORIGINS:}") String corsOrigins,
+            @Value("${application.paymob.hmac-secret:}") String paymobHmacSecret) {
         this.datasourceUrl = datasourceUrl;
         this.datasourcePassword = datasourcePassword;
         this.corsOrigins = corsOrigins;
+        this.paymobHmacSecret = paymobHmacSecret;
     }
 
     @PostConstruct
@@ -57,7 +60,7 @@ public class ProdConfigGuard {
                     + "production defaults are not being checked.");
             return;
         }
-        List<String> problems = violations(datasourceUrl, datasourcePassword, corsOrigins);
+        List<String> problems = violations(datasourceUrl, datasourcePassword, corsOrigins, paymobHmacSecret);
         if (!problems.isEmpty()) {
             throw new IllegalStateException(
                     "Production configuration is not safe: " + String.join("; ", problems));
@@ -65,7 +68,7 @@ public class ProdConfigGuard {
     }
 
     /** Package-visible so a unit test can prove each rule without starting Spring. */
-    static List<String> violations(String url, String password, String origins) {
+    static List<String> violations(String url, String password, String origins, String hmacSecret) {
         List<String> problems = new ArrayList<>();
         if (url == null || url.isBlank() || url.toLowerCase(Locale.ROOT).contains("localhost")) {
             problems.add("spring.datasource.url must point at the production database, not localhost");
@@ -75,6 +78,9 @@ public class ProdConfigGuard {
         }
         if (origins == null || origins.isBlank() || origins.toLowerCase(Locale.ROOT).contains("localhost")) {
             problems.add("CORS_ALLOWED_ORIGINS must name the production origins");
+        }
+        if (hmacSecret == null || hmacSecret.isBlank()) {
+            problems.add("application.paymob.hmac-secret must be set so payment webhooks can be verified");
         }
         return problems;
     }

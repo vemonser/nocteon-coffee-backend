@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.data.domain.PageRequest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,6 +54,7 @@ public class InventoryMovementService {
     public static final int MAX_HISTORY = 50;
 
     private final ProductVariantRepository variantRepository;
+    private final JdbcTemplate jdbcTemplate;
     private final InventoryMovementRepository movementRepository;
     private final AuditLogService auditLogService;
 
@@ -76,14 +78,21 @@ public class InventoryMovementService {
      */
     @Transactional
     public StockChange consumeForOrder(Long variantId, int quantity, String actor, Long orderId) {
-        int before = variantRepository.findStockById(variantId);
-        int updated = variantRepository.consumeStock(variantId, quantity);
-        if (updated == 0) {
+        // One statement decides and reports the post-value. Reading before,
+        // updating and reading after let a concurrent consumer land between
+        // the reads, recording a delta that never happened.
+        List<Integer> rows = jdbcTemplate.queryForList(
+                "update product_variants set stock_quantity = stock_quantity - ?, "
+                        + "reserved_quantity = greatest(reserved_quantity - ?, 0) "
+                        + "where id = ? and stock_quantity >= ? returning stock_quantity",
+                Integer.class, quantity, quantity, variantId, quantity);
+        if (rows.isEmpty()) {
             log.warn("Stock for variant {} was already below {} when order {} tried to consume it",
                     variantId, quantity, orderId);
             return null;
         }
-        int after = variantRepository.findStockById(variantId);
+        int after = rows.get(0);
+        int before = after + quantity;
         record(variantId, before, after, InventoryMovementReason.ORDER, null, actor,
                 InventoryMovementSource.ORDER, orderId);
         return new StockChange(variantId, before, after, after - before);
@@ -153,12 +162,15 @@ public class InventoryMovementService {
             // line by hand, and a zero row would explain nothing.
             throw new InvalidStockAdjustmentException("error.inventory.quantityNotPositive");
         }
-        variantRepository.findById(variantId)
-                .orElseThrow(ProductVariantNotFoundException::new);
-
-        int before = variantRepository.findStockById(variantId);
-        variantRepository.incrementStock(variantId, quantity);
-        int after = variantRepository.findStockById(variantId);
+        List<Integer> rows = jdbcTemplate.queryForList(
+                "update product_variants set stock_quantity = stock_quantity + ? "
+                        + "where id = ? returning stock_quantity",
+                Integer.class, quantity, variantId);
+        if (rows.isEmpty()) {
+            throw new ProductVariantNotFoundException();
+        }
+        int after = rows.get(0);
+        int before = after - quantity;
 
         record(variantId, before, after, InventoryMovementReason.RETURN,
                 note == null ? null : note.trim(), actor, InventoryMovementSource.RETURN, returnId);
@@ -193,12 +205,15 @@ public class InventoryMovementService {
             // construction; a zero or negative one would explain nothing.
             throw new InvalidStockAdjustmentException("error.inventory.quantityNotPositive");
         }
-        variantRepository.findById(variantId)
-                .orElseThrow(ProductVariantNotFoundException::new);
-
-        int before = variantRepository.findStockById(variantId);
-        variantRepository.incrementStock(variantId, quantity);
-        int after = variantRepository.findStockById(variantId);
+        List<Integer> rows = jdbcTemplate.queryForList(
+                "update product_variants set stock_quantity = stock_quantity + ? "
+                        + "where id = ? returning stock_quantity",
+                Integer.class, quantity, variantId);
+        if (rows.isEmpty()) {
+            throw new ProductVariantNotFoundException();
+        }
+        int after = rows.get(0);
+        int before = after - quantity;
 
         record(variantId, before, after, InventoryMovementReason.ORDER_CANCELLED,
                 note == null ? null : note.trim(), actor, InventoryMovementSource.ORDER, orderId);

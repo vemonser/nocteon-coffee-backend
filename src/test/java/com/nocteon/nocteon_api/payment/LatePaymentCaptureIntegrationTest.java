@@ -236,6 +236,56 @@ class LatePaymentCaptureIntegrationTest {
         assertThat(releasedAt).isNotNull();
     }
 
+    // ─── a success after the expiry sweep marked the payment FAILED ───────
+
+    /**
+     * The expiry sweep stores FAILED before Paymob may still capture. A later
+     * success must record the money and the late-capture alert, exactly as it
+     * does for a PENDING payment.
+     */
+    @Test
+    void lateSuccessAfterAnExpiryFailureIsStillRecorded() throws Exception {
+        Order order = saveOrder(OrderStatus.CANCELLED, PaymentStatus.FAILED, null);
+        Payment payment = savePayment(order, 1, order.getId(), PaymentStatus.FAILED);
+
+        deliverSuccessWebhook(order.getId());
+
+        Payment savedPayment = paymentRepository.findById(payment.getId()).orElseThrow();
+        Order savedOrder = orderRepository.findById(order.getId()).orElseThrow();
+
+        assertThat(savedPayment.getStatus()).isEqualTo(PaymentStatus.PAID);
+        assertThat(savedOrder.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(savedOrder.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
+
+        Integer auditRows = jdbcTemplate.queryForObject(
+                "select count(*) from audit_logs where entity_type = 'Order' and entity_id = ? "
+                        + "and action = 'ORDER_PAYMENT_LATE_CAPTURE'",
+                Integer.class, order.getId());
+        assertThat(auditRows).isEqualTo(1);
+    }
+
+    // ─── a later failed attempt must not cancel a paid order ──────────────
+
+    @Test
+    void aLaterFailedAttemptDoesNotCancelAPaidOrder() throws Exception {
+        Order order = saveOrder(OrderStatus.PENDING, PaymentStatus.PENDING, null);
+        Payment first = savePayment(order);
+        deliverSuccessWebhook(order.getId());
+
+        Payment second = savePayment(order, 2, order.getId() + 1_000_000L, PaymentStatus.PENDING);
+        deliverFailureWebhook(order.getId() + 1_000_000L);
+
+        Order savedOrder = orderRepository.findById(order.getId()).orElseThrow();
+        assertThat(savedOrder.getStatus())
+                .as("a second attempt's failure cannot cancel a paid order")
+                .isEqualTo(OrderStatus.CONFIRMED);
+        assertThat(savedOrder.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
+        assertThat(paymentRepository.findById(first.getId()).orElseThrow().getStatus())
+                .isEqualTo(PaymentStatus.PAID);
+        assertThat(paymentRepository.findById(second.getId()).orElseThrow().getStatus())
+                .isEqualTo(PaymentStatus.FAILED);
+    }
+
     // ─── fixtures ─────────────────────────────────────────────────────────
 
     private Order saveOrder(OrderStatus status, PaymentStatus paymentStatus, PromoCode promo) {
@@ -257,13 +307,17 @@ class LatePaymentCaptureIntegrationTest {
     }
 
     private Payment savePayment(Order order) {
+        return savePayment(order, 1, order.getId(), PaymentStatus.PENDING);
+    }
+
+    private Payment savePayment(Order order, int attempt, long providerOrderId, PaymentStatus status) {
         return paymentRepository.save(Payment.builder()
                 .order(order)
                 .amount(ORDER_TOTAL)
                 .currency("EGP")
-                .status(PaymentStatus.PENDING)
-                .attemptNumber(1)
-                .providerOrderId(String.valueOf(order.getId()))
+                .status(status)
+                .attemptNumber(attempt)
+                .providerOrderId(String.valueOf(providerOrderId))
                 .build());
     }
 

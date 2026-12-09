@@ -60,6 +60,7 @@ class ProductVariantServiceReplaceTest {
         ProductVariantService service = new ProductVariantService(variantRepository, optionValueRepository,
                         new com.nocteon.nocteon_api.product.service.InventoryMovementService(
                                 variantRepository,
+                                org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class),
                                 org.mockito.Mockito.mock(com.nocteon.nocteon_api.product.repository.InventoryMovementRepository.class),
                                 org.mockito.Mockito.mock(com.nocteon.nocteon_api.audit.service.AuditLogService.class)));
         service.replaceVariants(product, List.of(
@@ -93,6 +94,7 @@ class ProductVariantServiceReplaceTest {
         ProductVariantService service = new ProductVariantService(variantRepository, optionValueRepository,
                         new com.nocteon.nocteon_api.product.service.InventoryMovementService(
                                 variantRepository,
+                                org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class),
                                 org.mockito.Mockito.mock(com.nocteon.nocteon_api.product.repository.InventoryMovementRepository.class),
                                 org.mockito.Mockito.mock(com.nocteon.nocteon_api.audit.service.AuditLogService.class)));
 

@@ -80,8 +80,8 @@ class OrderRefundServiceTest {
     @Test
     void recordsTheAmountAndClosesThePayment() {
         Order order = paidOrder();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
-        when(paymentRepository.findFirstByOrderIdOrderByAttemptNumberDesc(1L))
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(paymentRepository.findFirstByOrderIdAndStatusOrderByPaidAtDesc(1L, PaymentStatus.PAID))
                         .thenReturn(Optional.of(paidPayment()));
         when(refundRepository.findByOrderIdOrderByCreatedAtAsc(1L)).thenReturn(List.of());
         when(paymentService.refund(any(), any())).thenReturn("REF-1");
@@ -102,8 +102,8 @@ class OrderRefundServiceTest {
     @Test
     void aRefusedGatewayRecordsNothing() {
         Order order = paidOrder();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
-        when(paymentRepository.findFirstByOrderIdOrderByAttemptNumberDesc(1L))
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(paymentRepository.findFirstByOrderIdAndStatusOrderByPaidAtDesc(1L, PaymentStatus.PAID))
                         .thenReturn(Optional.of(paidPayment()));
         when(refundRepository.findByOrderIdOrderByCreatedAtAsc(1L)).thenReturn(List.of());
         when(paymentService.refund(any(), any()))
@@ -125,7 +125,7 @@ class OrderRefundServiceTest {
                         .paymentStatus(PaymentStatus.PENDING)
                         .totalAmount(new BigDecimal("120.50"))
                         .build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         assertThatThrownBy(() -> orderRefundService.refund(1L, request("50.00"), "admin"))
                         .isInstanceOf(InvalidRefundException.class);
@@ -136,8 +136,8 @@ class OrderRefundServiceTest {
     @Test
     void refusesMoreThanWasPaid() {
         Order order = paidOrder();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
-        when(paymentRepository.findFirstByOrderIdOrderByAttemptNumberDesc(1L))
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(paymentRepository.findFirstByOrderIdAndStatusOrderByPaidAtDesc(1L, PaymentStatus.PAID))
                         .thenReturn(Optional.of(paidPayment()));
         when(refundRepository.findByOrderIdOrderByCreatedAtAsc(1L)).thenReturn(List.of());
 
@@ -150,8 +150,8 @@ class OrderRefundServiceTest {
     @Test
     void refusesMoreThanIsLeftAfterAnEarlierRefund() {
         Order order = paidOrder();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
-        when(paymentRepository.findFirstByOrderIdOrderByAttemptNumberDesc(1L))
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(paymentRepository.findFirstByOrderIdAndStatusOrderByPaidAtDesc(1L, PaymentStatus.PAID))
                         .thenReturn(Optional.of(paidPayment()));
         when(refundRepository.findByOrderIdOrderByCreatedAtAsc(1L)).thenReturn(List.of(
                         OrderRefund.builder().amount(new BigDecimal("100.00")).build()));
@@ -163,7 +163,7 @@ class OrderRefundServiceTest {
 
     @Test
     void throwsWhenTheOrderDoesNotExist() {
-        when(orderRepository.findById(1L)).thenReturn(Optional.empty());
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> orderRefundService.refund(1L, request("50.00"), "admin"))
                         .isInstanceOf(OrderNotFoundException.class);
