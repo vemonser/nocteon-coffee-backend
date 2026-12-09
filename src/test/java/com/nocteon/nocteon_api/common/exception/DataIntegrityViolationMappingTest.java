@@ -90,4 +90,18 @@ class DataIntegrityViolationMappingTest {
         assertThat(messageOf("some integrity failure with no recognisable constraint"))
                 .isEqualTo("This change conflicts with the current state — refresh and try again");
     }
+
+    @Test
+    void aNewsletterEmailUniqueViolationIsAGenericDuplicateNotAnAccountEmail() {
+        assertThat(messageOf(
+                "duplicate key value violates unique constraint \"newsletter_subscribers_email_key\""))
+                .isEqualTo("Duplicate entry — this item already exists");
+    }
+
+    @Test
+    void aPromoCategoryPrimaryKeyIsNotAPromoCodeDuplicate() {
+        assertThat(messageOf(
+                "duplicate key value violates unique constraint \"promo_code_categories_pkey\""))
+                .isEqualTo("Duplicate entry — this item already exists");
+    }
 }

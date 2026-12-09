@@ -1,5 +1,6 @@
 package com.nocteon.nocteon_api.auth.config;
 
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -264,5 +265,33 @@ public class SecurityConfig {
                                 .preload(false));
                 headers.frameOptions(frame -> frame.deny());
                 headers.contentTypeOptions(Customizer.withDefaults());
+        }
+
+        /**
+         * The filters are beans AND are added to the security chain. Boot's
+         * servlet auto-registration would run them a second time outside the
+         * chain, and for the rate limiter that halves the effective budget.
+         * Registering them disabled is the supported way to keep them chain-only.
+         */
+        @Bean
+        public FilterRegistrationBean<JwtAuthFilter> jwtAuthFilterRegistration(JwtAuthFilter filter) {
+                return disabledRegistration(filter);
+        }
+
+        @Bean
+        public FilterRegistrationBean<RateLimitFilter> rateLimitFilterRegistration(RateLimitFilter filter) {
+                return disabledRegistration(filter);
+        }
+
+        @Bean
+        public FilterRegistrationBean<UserActivityTrackingFilter> userActivityTrackingFilterRegistration(
+                        UserActivityTrackingFilter filter) {
+                return disabledRegistration(filter);
+        }
+
+        private static <T extends jakarta.servlet.Filter> FilterRegistrationBean<T> disabledRegistration(T filter) {
+                FilterRegistrationBean<T> registration = new FilterRegistrationBean<>(filter);
+                registration.setEnabled(false);
+                return registration;
         }
 }

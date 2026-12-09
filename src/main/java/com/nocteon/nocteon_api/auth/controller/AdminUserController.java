@@ -71,10 +71,11 @@ public class AdminUserController {
         @PostMapping
         @PreAuthorize("hasAuthority('user:create')")
         public ResponseEntity<ApiResponse<UserResponse>> create(
+                        @AuthenticationPrincipal UserPrincipal principal,
                         @RequestBody @Valid AdminRegisterRequest request) {
                 return ResponseEntity.status(HttpStatus.CREATED)
                                 .body(ApiResponse.success(
-                                                userService.adminCreate(request),
+                                                userService.adminCreate(request, principal),
                                                 "User created successfully"));
         }
 

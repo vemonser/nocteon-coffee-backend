@@ -45,4 +45,8 @@ public class VerificationCode extends BaseEntity {
 
     @Builder.Default
     private boolean used = false;
+
+    @Builder.Default
+    @Column(name = "failed_attempts", nullable = false)
+    private int failedAttempts = 0;
 }

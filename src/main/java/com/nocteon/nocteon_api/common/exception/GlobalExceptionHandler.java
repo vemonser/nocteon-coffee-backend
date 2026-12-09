@@ -119,9 +119,9 @@ public class GlobalExceptionHandler {
                 log.warn("File upload size exceeded: {}", ex.getMessage());
                 Locale locale = LocaleContextHolder.getLocale();
                 String message = messageSource.getMessage(
-                                "error.image.size.exceeded",
+                                "error.upload.tooLarge",
                                 null,
-                                "File size exceeds the maximum allowed limit",
+                                "Upload exceeds the maximum allowed limit",
                                 locale);
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                                 .body(ApiResponse.error(message, null));
@@ -289,19 +289,19 @@ public class GlobalExceptionHandler {
 
         /** The unique-violation sentence, by the constraint/column the database named. */
         private static String uniqueConstraintKey(String lower) {
-                if (lower.contains("users_email") || lower.contains("email_key")) {
+                if (lower.contains("users_email_key") || lower.contains("uq_users_email_lower")) {
                         return "error.duplicate.email";
                 }
-                if (lower.contains("username")) {
+                if (lower.contains("users_username_key")) {
                         return "error.duplicate.username";
                 }
-                if (lower.contains("order_number")) {
+                if (lower.contains("orders_order_number_key") || lower.contains("idx_orders_order_number")) {
                         return "error.duplicate.orderNumber";
                 }
-                if (lower.contains("sku")) {
+                if (lower.contains("product_variants_sku") || lower.contains("idx_product_variants_sku")) {
                         return "error.duplicate.sku";
                 }
-                if (lower.contains("promo_codes_code") || lower.contains("promo_code")) {
+                if (lower.contains("promo_codes_code_key")) {
                         return "error.duplicate.promoCode";
                 }
                 if (lower.contains("slug")) {

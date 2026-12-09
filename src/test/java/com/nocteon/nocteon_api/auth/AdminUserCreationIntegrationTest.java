@@ -146,4 +146,30 @@ class AdminUserCreationIntegrationTest {
                 "select role from users where username = ?", String.class, username))
                 .isEqualTo("CUSTOMER");
     }
+
+    @Test
+    void aUserCreateOnlyPrincipalCannotMintAnAdmin() throws Exception {
+        String body = """
+                {
+                  "firstName": "Audit",
+                  "lastName": "Qa",
+                  "username": "%s",
+                  "phone": "%s",
+                  "email": "%s",
+                  "password": "AuditQa#2026x",
+                  "role": "ADMIN"
+                }
+                """.formatted(username, phone, email);
+
+        mockMvc.perform(post("/api/dashboard/users")
+                        .with(user("provisioner").authorities(DASHBOARD, USER_CREATE))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden());
+
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from users where username = ?", Integer.class, username))
+                .as("a principal without user:change_role must not create the account at all")
+                .isZero();
+    }
 }

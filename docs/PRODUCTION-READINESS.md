@@ -1,0 +1,77 @@
+# Production readiness — v1
+
+Last updated: 2026-12-09. This is the deploy checklist, not a wish list.
+
+## Already green
+
+- `./mvnw -B verify` — 1231 tests, 0 failures, 0 errors (main @ 612409f).
+- Money invariants: refunds serialized on the order row (`CHECK amount > 0`),
+  a later failed payment attempt cannot cancel a paid order, a late capture
+  after the unpaid sweep is recorded, refunds target the PAID attempt.
+- Stock invariants: inventory `UPDATE ... RETURNING` (no before/after race),
+  cancellation releases only the order's remaining reservation, returns only
+  on DELIVERED orders and never after cancellation.
+- Checkout: the cart row is locked, so one cart creates one order.
+- Payment: a blank `PAYMOB_HMAC_SECRET` refuses every webhook; prod fails
+  startup without it. Amount mismatch and `pending=true` are ignored.
+- Authz: `/api/dashboard/**` requires `dashboard:read` plus the endpoint
+  authority; the invoice exception is ownership-scoped; actuator and docs
+  require `audit:read`; `/v3/api-docs.yaml` is covered.
+- Uploads: size cap + magic-byte allowlist in `CloudinaryService`.
+- CSP split: JSON API `default-src 'none'`; Swagger keeps its inline policy.
+- Schedulers: every job holds a database lease (`scheduler_locks`, V26), and
+  the lease commits in its own transaction.
+- Secret scanning: `.gitleaks.toml` + CI job; rotation runbook in
+  `docs/SECRET-ROTATION.md`.
+
+## Deploy blockers (must)
+
+- [ ] `PAYMOB_HMAC_SECRET` set in the deployment (otherwise startup fails).
+- [ ] `JWT_PRIVATE_KEY` / `JWT_PUBLIC_KEY` set (startup already fails without).
+- [ ] `CORS_ALLOWED_ORIGINS` names the real storefront/dashboard origins.
+- [ ] `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` set (the local
+      `postgres/postgres` defaults are rejected by `ProdConfigGuard`).
+- [ ] `git push origin main` (main is 21 commits ahead of origin/main).
+- [ ] `SPRING_PROFILES_ACTIVE=prod`.
+- [ ] Migration dry-run for V26 (`scheduler_locks`) and V27
+      (`order_refunds.amount > 0`) against a production copy.
+- [ ] Rotate every token exposed by the old `.quality` artifacts
+      (`docs/SECRET-ROTATION.md`); deletion from the tip is not rotation.
+
+## Pre-deploy
+
+- [ ] Full `./mvnw -B verify` on the exact commit being released.
+- [ ] Backup the production database.
+- [ ] Check the Render health path `/actuator/health/readiness`.
+- [ ] Confirm the app logs at INFO in prod and does not log SQL bind values.
+- [ ] Confirm the dashboard origin is in CORS and the storefront can reach
+      `/api/settings`, `/api/cart`, `/api/orders`.
+
+## Post-deploy smoke
+
+- [ ] Anonymous `GET /api/settings` → 200 with the security headers.
+- [ ] `GET /v3/api-docs` anonymous → 401; with `audit:read` → 200.
+- [ ] A CUSTOMER token cannot read `/api/dashboard/orders` → 403.
+- [ ] COD checkout creates one order and one reservation.
+- [ ] A Paymob sandbox webhook with the configured secret marks the payment
+      PAID; the same payload with a tampered HMAC is ignored.
+- [ ] `GET /actuator/health/readiness` → UP.
+
+## Known P1 backlog (not deploy blockers)
+
+Reported by the adversarial, security and business-logic reviews:
+
+- OTP reset/verify per-account attempt limit.
+- `adminCreate` can mint ADMIN without `user:change_role` (fixed in this
+  branch if the item is checked).
+- Global search leaks users/promos to MODERATOR.
+- Partial refund marks the order `REFUNDED`, understating revenue and
+  re-opening `retryPayment`.
+- COD revenue is never counted (`payment_status` stays PENDING).
+- Promo redemption is not released on staff cancellation; percentage promos
+  have no 0–100 bound.
+- Webhook status changes do not write `order_status_history`.
+- `SchedulerLock.release` is not owner-scoped.
+- Cart first-access and concurrent add are not an upsert.
+- Video upload branch is capped at 20 MB by multipart; the 100 MB limit is
+  unreachable.

@@ -44,6 +44,9 @@ build/
 !/docs/DASHBOARD-SURFACE-CONTRACT.md
 !/docs/SECRET-ROTATION.md
 !/docs/BOOT-UPGRADE-PLAN.md
+!/docs/PRODUCTION-READINESS.md
+!/docs/v2/
+!/docs/v2/**
 ### VS Code ###
 .vscode/
 .env

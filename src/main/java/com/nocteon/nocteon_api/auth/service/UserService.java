@@ -353,7 +353,7 @@ public class UserService {
     }
 
     @Transactional
-    public UserResponse adminCreate(AdminRegisterRequest request) {
+    public UserResponse adminCreate(AdminRegisterRequest request, UserPrincipal actor) {
         if (userRepository.existsByUsername(request.getUsername())) {
             throw new UsernameAlreadyExistsException();
         }
@@ -371,6 +371,18 @@ public class UserService {
         String role = request.getRole() == null || request.getRole().isBlank()
                 ? Role.CUSTOMER.name()
                 : request.getRole();
+
+        if (!isValidRole(role)) {
+            throw new UnknownRoleException(List.of("ADMIN", "MODERATOR", "CUSTOMER"));
+        }
+        boolean mayChangeIdentity = actor != null && actor.getAuthorities().stream()
+                .anyMatch(authority -> Permission.USER_CHANGE_ROLE.getPermission()
+                        .equals(authority.getAuthority()));
+        if (!Role.CUSTOMER.name().equals(role) && !mayChangeIdentity) {
+            log.warn("User {} attempted to create a {} account",
+                    actor == null ? "unknown" : actor.getUserId(), role);
+            throw new RoleChangeForbiddenException();
+        }
 
         User user = User.builder()
                 .username(request.getUsername())

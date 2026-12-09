@@ -13,6 +13,7 @@ import com.nocteon.nocteon_api.auth.dto.request.ResetPasswordRequest;
 import com.nocteon.nocteon_api.auth.entity.User;
 import com.nocteon.nocteon_api.auth.entity.VerificationCode;
 import com.nocteon.nocteon_api.auth.enums.VerificationType;
+import com.nocteon.nocteon_api.auth.exception.VerificationAttemptsExceededException;
 import com.nocteon.nocteon_api.auth.repository.RefreshTokenRepository;
 import com.nocteon.nocteon_api.auth.repository.UserRepository;
 import com.nocteon.nocteon_api.auth.repository.VerificationCodeRepository;
@@ -46,7 +47,13 @@ public class PasswordResetService {
                 .ifPresent(this::sendPasswordResetCode);
     }
 
-    @Transactional
+    // The failed-attempt counter and the burn-the-code delete must survive the
+    // exception that aborts this call, otherwise the transaction rolls the
+    // guess back and the limit never advances.
+    @Transactional(noRollbackFor = {
+            InvalidVerificationException.class,
+            VerificationAttemptsExceededException.class
+    })
     public void resetPassword(ResetPasswordRequest request) {
 
         if (!request.getNewPassword().equals(request.getConfirmPassword())) {
@@ -68,6 +75,14 @@ public class PasswordResetService {
         }
 
         if (!passwordEncoder.matches(request.getOtp(), code.getCodeHashed())) {
+            code.setFailedAttempts(code.getFailedAttempts() + 1);
+            if (code.getFailedAttempts() >= 5) {
+                // This code is burned: delete it so even the right OTP cannot
+                // rescue an attacker who already spent five guesses.
+                verificationCodeRepository.delete(code);
+                throw new VerificationAttemptsExceededException();
+            }
+            verificationCodeRepository.save(code);
             throw new InvalidVerificationException();
         }
 

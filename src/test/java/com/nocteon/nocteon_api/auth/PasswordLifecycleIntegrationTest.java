@@ -24,6 +24,7 @@ import com.nocteon.nocteon_api.auth.dto.request.VerifyEmailRequest;
 import com.nocteon.nocteon_api.auth.dto.response.AuthResult;
 import com.nocteon.nocteon_api.auth.dto.response.RegisterResponse;
 import com.nocteon.nocteon_api.auth.entity.User;
+import com.nocteon.nocteon_api.auth.exception.VerificationAttemptsExceededException;
 import com.nocteon.nocteon_api.auth.repository.UserRepository;
 import com.nocteon.nocteon_api.auth.security.UserPrincipal;
 import com.nocteon.nocteon_api.auth.service.AuthService;
@@ -32,6 +33,7 @@ import com.nocteon.nocteon_api.auth.service.PasswordResetService;
 import com.nocteon.nocteon_api.auth.service.UserService;
 import com.nocteon.nocteon_api.common.exception.invalid.InvalidCredentialsException;
 import com.nocteon.nocteon_api.common.exception.invalid.InvalidRefreshTokenException;
+import com.nocteon.nocteon_api.common.exception.invalid.InvalidVerificationException;
 import com.nocteon.nocteon_api.support.TestJwtKeys;
 
 @SpringBootTest(classes = NocteonApiApplication.class, webEnvironment = SpringBootTest.WebEnvironment.NONE)
@@ -188,6 +190,38 @@ class PasswordLifecycleIntegrationTest {
                     "select enabled from users where id = ?", Boolean.class, userId)).isTrue();
             assertThat(jdbcTemplate.queryForObject(
                     "select count(*) from verification_codes where user_id = ?", Integer.class, userId)).isZero();
+        } finally {
+            deleteUser(username);
+        }
+    }
+
+    @Test
+    void fiveWrongEmailOtpsBurnTheCode() {
+        String username = username();
+        long userId = createUser(username, "StrongPass1!", false);
+        try {
+            jdbcTemplate.update("""
+                    insert into verification_codes
+                        (user_id, code_hashed, type, expires_at, used, failed_attempts, created_at, updated_at)
+                    values (?, ?, 'EMAIL_VERIFICATION', ?, false, 0, now(), now())
+                    """, userId, passwordEncoder.encode("123456"),
+                    Timestamp.from(Instant.now().plusSeconds(600)));
+
+            VerifyEmailRequest request = new VerifyEmailRequest();
+            request.setEmail(username + "@example.com");
+            request.setOtp("000000");
+
+            for (int attempt = 1; attempt <= 4; attempt++) {
+                assertThatThrownBy(() -> emailVerificationService.verifyEmail(request))
+                        .isInstanceOf(InvalidVerificationException.class);
+            }
+            assertThatThrownBy(() -> emailVerificationService.verifyEmail(request))
+                    .isInstanceOf(VerificationAttemptsExceededException.class);
+
+            assertThat(jdbcTemplate.queryForObject(
+                    "select count(*) from verification_codes where user_id = ?",
+                    Integer.class, userId))
+                    .isZero();
         } finally {
             deleteUser(username);
         }
