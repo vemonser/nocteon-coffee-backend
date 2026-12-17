@@ -1,10 +1,12 @@
 # Production readiness — v1
 
-Last updated: 2026-12-09. This is the deploy checklist, not a wish list.
+Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1231 tests, 0 failures, 0 errors (main @ 612409f).
+- `./mvnw -B verify` — 1237 tests, 0 failures, 0 errors (main @ 592015d, 2026-12-18).
+- Trash responses for the coffee-data lookups expose `deletedAt` (merged
+  `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Money invariants: refunds serialized on the order row (`CHECK amount > 0`),
   a later failed payment attempt cannot cancel a paid order, a late capture
   after the unpaid sweep is recorded, refunds target the PAID attempt.
@@ -31,7 +33,7 @@ Last updated: 2026-12-09. This is the deploy checklist, not a wish list.
 - [ ] `CORS_ALLOWED_ORIGINS` names the real storefront/dashboard origins.
 - [ ] `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` set (the local
       `postgres/postgres` defaults are rejected by `ProdConfigGuard`).
-- [ ] `git push origin main` (main is 21 commits ahead of origin/main).
+- [ ] `git push origin main` (main is 26 commits ahead of origin/main).
 - [ ] `SPRING_PROFILES_ACTIVE=prod`.
 - [ ] Migration dry-run for V26 (`scheduler_locks`) and V27
       (`order_refunds.amount > 0`) against a production copy.
