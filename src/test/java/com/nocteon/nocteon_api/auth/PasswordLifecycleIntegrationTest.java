@@ -228,6 +228,49 @@ class PasswordLifecycleIntegrationTest {
     }
 
     @Test
+    void fiveWrongResetOtpsBurnTheCode() {
+        String username = username();
+        long userId = createUser(username, "StrongPass1!", true);
+        try {
+            jdbcTemplate.update("""
+                    insert into verification_codes
+                        (user_id, code_hashed, type, expires_at, used, failed_attempts, created_at, updated_at)
+                    values (?, ?, 'PASSWORD_RESET', ?, false, 0, now(), now())
+                    """, userId, passwordEncoder.encode("123456"),
+                    Timestamp.from(Instant.now().plusSeconds(600)));
+
+            ResetPasswordRequest request = new ResetPasswordRequest();
+            request.setEmail(username + "@example.com");
+            request.setOtp("000000");
+            request.setNewPassword("Zr8$nQ3&wK6!pL9@");
+            request.setConfirmPassword("Zr8$nQ3&wK6!pL9@");
+
+            for (int attempt = 1; attempt <= 4; attempt++) {
+                assertThatThrownBy(() -> passwordResetService.resetPassword(request))
+                        .isInstanceOf(InvalidVerificationException.class);
+            }
+            assertThatThrownBy(() -> passwordResetService.resetPassword(request))
+                    .isInstanceOf(VerificationAttemptsExceededException.class);
+
+            assertThat(jdbcTemplate.queryForObject(
+                    "select count(*) from verification_codes where user_id = ?",
+                    Integer.class, userId))
+                    .isZero();
+
+            ResetPasswordRequest correctOtpAfterBurn = new ResetPasswordRequest();
+            correctOtpAfterBurn.setEmail(username + "@example.com");
+            correctOtpAfterBurn.setOtp("123456");
+            correctOtpAfterBurn.setNewPassword("Zr8$nQ3&wK6!pL9@");
+            correctOtpAfterBurn.setConfirmPassword("Zr8$nQ3&wK6!pL9@");
+            assertThatThrownBy(() -> passwordResetService.resetPassword(correctOtpAfterBurn))
+                    .as("a burned code cannot be rescued by the right OTP")
+                    .isInstanceOf(InvalidVerificationException.class);
+        } finally {
+            deleteUser(username);
+        }
+    }
+
+    @Test
     void resendVerificationDoesNotRevealUnknownEmail() {
         emailVerificationService.resendVerificationEmail("nobody-" + UUID.randomUUID() + "@example.com");
     }

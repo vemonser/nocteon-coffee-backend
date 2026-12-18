@@ -159,7 +159,7 @@ public class AuthController {
             @Valid @RequestBody VerifyEmailRequest request,
             HttpServletRequest httpRequest) {
         String ip = clientIpResolver.resolve(httpRequest);
-        if (!rateLimiterService.tryConsumeVerifyEmail(ip)) {
+        if (!rateLimiterService.tryConsumeVerifyEmail(ip, request.getEmail())) {
             throw new RateLimitExceededException();
         }
         emailVerificationService.verifyEmail(request);
@@ -210,7 +210,7 @@ public class AuthController {
             @Valid @RequestBody ResetPasswordRequest request,
             HttpServletRequest httpRequest) {
         String ip = clientIpResolver.resolve(httpRequest);
-        if (!rateLimiterService.tryConsumeResetPassword(ip)) {
+        if (!rateLimiterService.tryConsumeResetPassword(ip, request.getEmail())) {
             throw new RateLimitExceededException();
         }
         passwordResetService.resetPassword(request);

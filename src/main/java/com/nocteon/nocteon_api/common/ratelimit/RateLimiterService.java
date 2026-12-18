@@ -1,6 +1,7 @@
 package com.nocteon.nocteon_api.common.ratelimit;
 
 import java.time.Duration;
+import java.util.Locale;
 
 import org.springframework.stereotype.Service;
 
@@ -35,9 +36,12 @@ public class RateLimiterService {
         return bucket.tryConsume(1);
     }
 
-    public boolean tryConsumeVerifyEmail(String ip) {
-        Bucket bucket = proxyManager.builder().build("rate:verify-email:ip:" + ip, this::verifyEmailBucketConfig);
-        return bucket.tryConsume(1);
+    public boolean tryConsumeVerifyEmail(String ip, String email) {
+        Bucket ipBucket = proxyManager.builder()
+                .build("rate:verify-email:ip:" + ip, this::verifyEmailBucketConfig);
+        Bucket accountBucket = proxyManager.builder()
+                .build("rate:verify-email:account:" + normalizeAccount(email), this::otpAccountBucketConfig);
+        return ipBucket.tryConsume(1) && accountBucket.tryConsume(1);
     }
 
     private BucketConfiguration verifyEmailBucketConfig() {
@@ -47,6 +51,25 @@ public class RateLimiterService {
                         .refillIntervally(5, Duration.ofHours(1))
                         .build())
                 .build();
+    }
+
+    /**
+     * Per-account OTP verification budget shared across every IP and every
+     * reissued code. The per-code five-failure burn stops a single code from
+     * being guessed; this stops a distributed caller from cycling fresh codes
+     * against one account.
+     */
+    private BucketConfiguration otpAccountBucketConfig() {
+        return BucketConfiguration.builder()
+                .addLimit(Bandwidth.builder()
+                        .capacity(10)
+                        .refillIntervally(10, Duration.ofHours(1))
+                        .build())
+                .build();
+    }
+
+    private static String normalizeAccount(String email) {
+        return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
     }
 
     public boolean tryConsumeEmailStatus(String ip) {
@@ -123,9 +146,12 @@ public class RateLimiterService {
                 .build();
     }
 
-    public boolean tryConsumeResetPassword(String ip) {
-        Bucket bucket = proxyManager.builder().build("rate:reset-password:ip:" + ip, this::resetPasswordBucketConfig);
-        return bucket.tryConsume(1);
+    public boolean tryConsumeResetPassword(String ip, String email) {
+        Bucket ipBucket = proxyManager.builder()
+                .build("rate:reset-password:ip:" + ip, this::resetPasswordBucketConfig);
+        Bucket accountBucket = proxyManager.builder()
+                .build("rate:reset-password:account:" + normalizeAccount(email), this::otpAccountBucketConfig);
+        return ipBucket.tryConsume(1) && accountBucket.tryConsume(1);
     }
 
     private BucketConfiguration resetPasswordBucketConfig() {
