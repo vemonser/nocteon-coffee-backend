@@ -17,6 +17,7 @@ import org.springframework.validation.annotation.Validated;
 
 import com.nocteon.nocteon_api.auth.security.UserPrincipal;
 import com.nocteon.nocteon_api.cart.dto.request.CartItemRequest;
+import com.nocteon.nocteon_api.cart.dto.request.MergeCartRequest;
 import com.nocteon.nocteon_api.cart.dto.response.CartResponse;
 import com.nocteon.nocteon_api.cart.service.CartService;
 import com.nocteon.nocteon_api.common.dto.ApiResponse;
@@ -48,6 +49,15 @@ public class CartController {
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success(cartService.addItem(request, principal), "Item added to cart"));
+    }
+
+    @PostMapping("/merge")
+    @PreAuthorize("hasAuthority('cart:manage')")
+    public ResponseEntity<ApiResponse<CartResponse>> merge(
+            @Valid @RequestBody MergeCartRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(
+                ApiResponse.success(cartService.mergeCart(request, principal), "Cart merged"));
     }
 
     @PutMapping("/items/{itemId}")

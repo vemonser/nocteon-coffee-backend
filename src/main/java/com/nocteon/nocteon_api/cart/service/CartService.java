@@ -1,7 +1,9 @@
 package com.nocteon.nocteon_api.cart.service;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
@@ -9,6 +11,8 @@ import org.springframework.stereotype.Service;
 import com.nocteon.nocteon_api.auth.entity.User;
 import com.nocteon.nocteon_api.auth.security.UserPrincipal;
 import com.nocteon.nocteon_api.cart.dto.request.CartItemRequest;
+import com.nocteon.nocteon_api.cart.dto.request.MergeCartItemRequest;
+import com.nocteon.nocteon_api.cart.dto.request.MergeCartRequest;
 import com.nocteon.nocteon_api.cart.dto.response.CartItemResponse;
 import com.nocteon.nocteon_api.cart.dto.response.CartResponse;
 import com.nocteon.nocteon_api.cart.entity.Cart;
@@ -103,6 +107,71 @@ public class CartService {
 
         // Update last_activity_at so the dashboard's "last activity" and
         // abandoned-cart detection reflect real basket activity.
+        cart.setLastActivityAt(java.time.Instant.now());
+        cartRepository.save(cart);
+
+        return buildResponse(cart);
+    }
+
+    /**
+     * Merge a guest/local cart into the logged-in user's server cart atomically.
+     *
+     * <p>Semantics are additive: a variant already on the server keeps its
+     * quantity and gains the incoming quantity; duplicates inside the request
+     * are summed first. The cart row is locked, every line is validated
+     * (exists, active, resulting quantity <= available stock), and any
+     * failure rolls back the whole merge — no partial cart. Not idempotent:
+     * callers should clear their local cart only after a successful response.
+     */
+    @Transactional
+    public CartResponse mergeCart(MergeCartRequest request, UserPrincipal principal) {
+        Cart cart = getOrCreateCartForUpdate(principal.getUserId());
+        if (request == null || request.getItems() == null || request.getItems().isEmpty()) {
+            return buildResponse(cart);
+        }
+
+        Map<Long, Long> wanted = new LinkedHashMap<>();
+        for (MergeCartItemRequest item : request.getItems()) {
+            if (item == null || item.getVariantId() == null || item.getQuantity() <= 0) {
+                throw new IllegalArgumentException("Merge items need a variantId and a positive quantity");
+            }
+            wanted.merge(item.getVariantId(), (long) item.getQuantity(), Long::sum);
+        }
+
+        for (Map.Entry<Long, Long> entry : wanted.entrySet()) {
+            ProductVariant variant = variantRepository.findById(entry.getKey())
+                    .orElseThrow(ProductVariantNotFoundException::new);
+            if (!variant.isActive()) {
+                throw new ProductVariantNotFoundException();
+            }
+
+            CartItem existing = cartItemRepository
+                    .findByCartIdAndProductVariantId(cart.getId(), variant.getId())
+                    .orElse(null);
+            long base = existing == null ? 0L : existing.getQuantity();
+            long total = base + entry.getValue();
+            int available = variant.getAvailableStock();
+            if (total > available) {
+                throw new InsufficientStockException(available);
+            }
+
+            if (existing != null) {
+                existing.setQuantity((int) total);
+                cartItemRepository.save(existing);
+            } else {
+                CartItem created = cartItemRepository.save(CartItem.builder()
+                        .cart(cart)
+                        .productVariant(variant)
+                        .quantity((int) total)
+                        .build());
+                cart.getItems().add(created);
+            }
+        }
+
+        if ("CONVERTED".equals(cart.getStatus())) {
+            cart.setStatus("ACTIVE");
+            cart.setConvertedOrderId(null);
+        }
         cart.setLastActivityAt(java.time.Instant.now());
         cartRepository.save(cart);
 

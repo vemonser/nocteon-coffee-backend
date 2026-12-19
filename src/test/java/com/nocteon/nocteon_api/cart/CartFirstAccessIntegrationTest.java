@@ -295,6 +295,114 @@ class CartFirstAccessIntegrationTest {
                 "select converted_order_id from carts where id = ?", Long.class, cartId)).isNull();
     }
 
+    private String mergeBody(String itemsJson) {
+        return "{\"items\": [" + itemsJson + "]}";
+    }
+
+    @Test
+    void mergeAddsToExistingCartAndSumsDuplicateLinesInTheRequest() throws Exception {
+        UserPrincipal principal = UserPrincipal.create(customerA);
+        cartService.addItem(item(2), principal);
+
+        mockMvc.perform(post("/api/cart/merge")
+                        .with(user(principal))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mergeBody(
+                                "{\"variantId\": " + variant.getId() + ", \"quantity\": 3},"
+                                        + "{\"variantId\": " + variant.getId() + ", \"quantity\": 1}")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.itemCount").value(1))
+                .andExpect(jsonPath("$.data.items[0].quantity").value(6))
+                .andExpect(jsonPath("$.data.items[0].variantId").value(variant.getId()));
+
+        assertThat(cartItemRepositoryQuantity(customerA)).isEqualTo(6);
+    }
+
+    @Test
+    void mergeIsAtomicWhenOneLineIsUnknown() throws Exception {
+        UserPrincipal principal = UserPrincipal.create(customerB);
+        cartService.addItem(item(2), principal);
+
+        mockMvc.perform(post("/api/cart/merge")
+                        .with(user(principal))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mergeBody(
+                                "{\"variantId\": " + variant.getId() + ", \"quantity\": 1},"
+                                        + "{\"variantId\": 999999999, \"quantity\": 1}")))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("VARIANT_NOT_FOUND"));
+
+        assertThat(cartItemRepositoryQuantity(customerB))
+                .as("the valid first line must roll back with the failed one")
+                .isEqualTo(2);
+    }
+
+    @Test
+    void mergeRejectsQuantityBeyondAvailableStock() throws Exception {
+        UserPrincipal principal = UserPrincipal.create(customerA);
+        cartService.addItem(item(5), principal);
+        jdbcTemplate.update("update product_variants set reserved_quantity = 3 where id = ?", variant.getId());
+
+        mockMvc.perform(post("/api/cart/merge")
+                        .with(user(principal))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mergeBody("{\"variantId\": " + variant.getId() + ", \"quantity\": 3}")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INSUFFICIENT_STOCK"))
+                .andExpect(jsonPath("$.details.availableQuantity").value(7));
+
+        assertThat(cartItemRepositoryQuantity(customerA)).isEqualTo(5);
+    }
+
+    @Test
+    void mergeValidatesTheRequestBody() throws Exception {
+        UserPrincipal principal = UserPrincipal.create(customerA);
+
+        mockMvc.perform(post("/api/cart/merge")
+                        .with(user(principal))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\": []}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(post("/api/cart/merge")
+                        .with(user(principal))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mergeBody("{\"variantId\": " + variant.getId() + ", \"quantity\": 0}")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
+    void mergeReactivatesAConvertedCart() throws Exception {
+        UserPrincipal principal = UserPrincipal.create(customerB);
+        cartService.getCart(principal);
+        Long cartId = cartIdOf(customerB);
+        jdbcTemplate.update("update carts set status = 'CONVERTED', converted_order_id = 77 where id = ?", cartId);
+
+        mockMvc.perform(post("/api/cart/merge")
+                        .with(user(principal))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mergeBody("{\"variantId\": " + variant.getId() + ", \"quantity\": 2}")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].quantity").value(2));
+
+        assertThat(jdbcTemplate.queryForObject(
+                "select status from carts where id = ?", String.class, cartId)).isEqualTo("ACTIVE");
+        assertThat(jdbcTemplate.queryForObject(
+                "select converted_order_id from carts where id = ?", Long.class, cartId)).isNull();
+    }
+
+    @Test
+    void anonymousMergeIsRejected() throws Exception {
+        mockMvc.perform(post("/api/cart/merge")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mergeBody("{\"variantId\": " + variant.getId() + ", \"quantity\": 1}")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+    }
+
     private int cartItemRepositoryQuantity(User user) {
         return jdbcTemplate.queryForObject(
                 "select quantity from cart_items where cart_id = (select id from carts where user_id = ?)",
