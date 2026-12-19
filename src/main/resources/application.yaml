@@ -347,6 +347,11 @@ application:
     lockout:
       max-attempts: 5
       duration-minutes: 30
+    otp:
+      # Per-account request budget for verify-email and reset-password, shared
+      # across every IP (on top of the per-IP buckets and the per-code burn).
+      account-max-requests: 10
+      account-window-minutes: 60
   # Rate limiting. trusted-proxies is empty by default (trust no proxy) so that
   # clients cannot spoof X-Real-IP to evade per-IP limits. Only set it to the
   # IPs/CIDRs of reverse proxies you control, e.g. 127.0.0.1,10.0.0.0/8.

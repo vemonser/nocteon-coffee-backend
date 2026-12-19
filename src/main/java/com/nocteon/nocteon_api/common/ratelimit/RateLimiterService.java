@@ -3,6 +3,7 @@ package com.nocteon.nocteon_api.common.ratelimit;
 import java.time.Duration;
 import java.util.Locale;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import io.github.bucket4j.Bandwidth;
@@ -17,11 +18,18 @@ import io.lettuce.core.api.StatefulRedisConnection;
 public class RateLimiterService {
 
     private final ProxyManager<String> proxyManager;
+    private final int otpAccountMaxRequests;
+    private final long otpAccountWindowMinutes;
 
-    public RateLimiterService(StatefulRedisConnection<String, byte[]> connection) {
+    public RateLimiterService(
+            StatefulRedisConnection<String, byte[]> connection,
+            @Value("${application.security.otp.account-max-requests:10}") int otpAccountMaxRequests,
+            @Value("${application.security.otp.account-window-minutes:60}") long otpAccountWindowMinutes) {
         this.proxyManager = LettuceBasedProxyManager
                 .builderFor(connection)
                 .build();
+        this.otpAccountMaxRequests = otpAccountMaxRequests;
+        this.otpAccountWindowMinutes = otpAccountWindowMinutes;
     }
 
     public boolean tryConsumeLogin(String ip, String identifier) {
@@ -62,8 +70,8 @@ public class RateLimiterService {
     private BucketConfiguration otpAccountBucketConfig() {
         return BucketConfiguration.builder()
                 .addLimit(Bandwidth.builder()
-                        .capacity(10)
-                        .refillIntervally(10, Duration.ofHours(1))
+                        .capacity(otpAccountMaxRequests)
+                        .refillIntervally(otpAccountMaxRequests, Duration.ofMinutes(otpAccountWindowMinutes))
                         .build())
                 .build();
     }
