@@ -4,7 +4,7 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1246 tests, 0 failures, 0 errors (main @ 35e7f02, 2026-12-19).
+- `./mvnw -B verify` — 1248 tests, 0 failures, 0 errors (main @ 210f386, 2026-12-19).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -29,7 +29,11 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 - Authz: `/api/dashboard/**` requires `dashboard:read` plus the endpoint
   authority; the invoice exception is ownership-scoped; actuator and docs
   require `audit:read`; `/v3/api-docs.yaml` is covered.
-- Uploads: size cap + magic-byte allowlist in `CloudinaryService`.
+- Uploads: size cap + magic-byte allowlist in `CloudinaryService`. Multipart
+  now allows a single video up to 100 MB (`max-file-size: 100MB`,
+  `max-request-size: 110MB` for overhead) while images stay capped at 5 MB;
+  `CloudinaryService` checks declared size before reading the upload
+  (`UploadLimitConfigTest`, `CloudinaryUploadValidationTest`).
 - CSP split: JSON API `default-src 'none'`; Swagger keeps its inline policy.
 - Schedulers: every job holds a database lease (`scheduler_locks`, V26), and
   the lease commits in its own transaction.
@@ -43,7 +47,7 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 - [ ] `CORS_ALLOWED_ORIGINS` names the real storefront/dashboard origins.
 - [ ] `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` set (the local
       `postgres/postgres` defaults are rejected by `ProdConfigGuard`).
-- [ ] `git push origin main` (main is 32 commits ahead of origin/main).
+- [ ] `git push origin main` (main is 34 commits ahead of origin/main).
 - [ ] `SPRING_PROFILES_ACTIVE=prod`.
 - [ ] Migration dry-run for V26 (`scheduler_locks`) and V27
       (`order_refunds.amount > 0`) against a production copy.
@@ -81,5 +85,3 @@ Reported by the adversarial, security and business-logic reviews:
 - Webhook status changes do not write `order_status_history`.
 - `SchedulerLock.release` is not owner-scoped.
 - Cart first-access and concurrent add are not an upsert.
-- Video upload branch is capped at 20 MB by multipart; the 100 MB limit is
-  unreachable.
