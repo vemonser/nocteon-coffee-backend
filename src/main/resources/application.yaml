@@ -13,8 +13,11 @@ server:
 spring:
   servlet:
     multipart:
-      max-file-size: 20MB
-      max-request-size: 100MB
+      # A single video may be up to 100MB (CloudinaryService MAX_VIDEO_BYTES).
+      # Images stay capped at 5MB in CloudinaryService / ProductMediaService.
+      # The request limit leaves headroom for multipart boundaries and form parts.
+      max-file-size: 100MB
+      max-request-size: 110MB
   config:
     import: optional:file:.env[.properties]
   application:

@@ -5,12 +5,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.cloudinary.Cloudinary;
 import com.cloudinary.Uploader;
@@ -18,6 +20,7 @@ import com.nocteon.nocteon_api.cloudinary.service.CloudinaryService;
 import com.nocteon.nocteon_api.common.exception.invalid.InvalidImageException;
 import com.nocteon.nocteon_api.common.exception.invalid.InvalidVideoException;
 import com.nocteon.nocteon_api.common.exception.upload.ImageSizeExceededException;
+import com.nocteon.nocteon_api.common.exception.upload.VideoSizeExceededException;
 
 class CloudinaryUploadValidationTest {
 
@@ -52,6 +55,18 @@ class CloudinaryUploadValidationTest {
                 new MockMultipartFile("file", "big.png", "image/png", oversized),
                 "products", "image"))
                 .isInstanceOf(ImageSizeExceededException.class);
+    }
+
+    @Test
+    void anOversizedVideoIsRejectedBeforeReadingItOrCallingTheCdn() {
+        MultipartFile oversized = mock(MultipartFile.class);
+        when(oversized.isEmpty()).thenReturn(false);
+        when(oversized.getSize()).thenReturn((100L * 1024 * 1024) + 1);
+
+        assertThatThrownBy(() -> service.upload(oversized, "products", "video"))
+                .isInstanceOf(VideoSizeExceededException.class);
+
+        verifyNoInteractions(cloudinary);
     }
 
     @Test

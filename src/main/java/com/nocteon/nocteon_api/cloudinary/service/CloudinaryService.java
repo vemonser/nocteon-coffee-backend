@@ -42,6 +42,17 @@ public class CloudinaryService {
             throw video ? new InvalidVideoException() : new InvalidImageException();
         }
 
+        // Check the declared size before getBytes() so an oversized upload is
+        // rejected without loading the whole file into heap first.
+        long size = file.getSize();
+        if (video) {
+            if (size > MAX_VIDEO_BYTES) {
+                throw new VideoSizeExceededException();
+            }
+        } else if (size > MAX_IMAGE_BYTES) {
+            throw new ImageSizeExceededException();
+        }
+
         byte[] content;
         try {
             content = file.getBytes();
