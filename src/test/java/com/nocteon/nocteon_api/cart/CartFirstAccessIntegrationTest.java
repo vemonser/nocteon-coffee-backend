@@ -148,6 +148,33 @@ class CartFirstAccessIntegrationTest {
     }
 
     @Test
+    void addingMoreThanAvailableStockReturnsStructuredInsufficientStockError() throws Exception {
+        jdbcTemplate.update("update product_variants set reserved_quantity = 3 where id = ?",
+                variant.getId());
+
+        mockMvc.perform(post("/api/cart/items")
+                        .with(user(UserPrincipal.create(customerA)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"variantId\": " + variant.getId() + ", \"quantity\": 8}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value("INSUFFICIENT_STOCK"))
+                .andExpect(jsonPath("$.details.availableQuantity").value(7))
+                .andExpect(jsonPath("$.message").isNotEmpty());
+    }
+
+    @Test
+    void addingAnUnknownVariantReturnsVariantNotFoundCode() throws Exception {
+        mockMvc.perform(post("/api/cart/items")
+                        .with(user(UserPrincipal.create(customerA)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"variantId\": 999999999, \"quantity\": 1}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value("VARIANT_NOT_FOUND"));
+    }
+
+    @Test
     void aUserWithNoCartCanAddAnItemAsTheFirstAction() throws Exception {
         assertThat(cartIdOf(customerB)).as("the fixture user starts without a cart").isNull();
 

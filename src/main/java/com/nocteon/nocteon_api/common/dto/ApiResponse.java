@@ -1,8 +1,11 @@
 package com.nocteon.nocteon_api.common.dto;
 
 import java.time.Instant;
-import com.nocteon.nocteon_api.common.dto.Summary;
 import java.util.List;
+import java.util.Map;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.nocteon.nocteon_api.common.dto.Summary;
 
 import lombok.Builder;
 import lombok.Getter;
@@ -15,6 +18,9 @@ public class ApiResponse<T> {
     private String code;
     private T data;
     private List<ApiFieldError> errors;
+    /** Structured error details, e.g. {@code {"availableQuantity": 2}}. Absent when null. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Map<String, Object> details;
     private Instant timestamp;
     private Summary summary;
 
@@ -38,18 +44,21 @@ public class ApiResponse<T> {
     }
 
     public static <T> ApiResponse<T> error(String message) {
-        return ApiResponse.<T>builder()
-                .success(false)
-                .message(message)
-                .timestamp(Instant.now())
-                .build();
+        return error(message, null, null, null);
     }
 
     public static <T> ApiResponse<T> error(String message, List<ApiFieldError> errors) {
+        return error(message, errors, null, null);
+    }
+
+    public static <T> ApiResponse<T> error(String message, List<ApiFieldError> errors,
+            String code, Map<String, Object> details) {
         return ApiResponse.<T>builder()
                 .success(false)
+                .code(code)
                 .message(message)
                 .errors(errors)
+                .details(details)
                 .timestamp(Instant.now())
                 .build();
     }

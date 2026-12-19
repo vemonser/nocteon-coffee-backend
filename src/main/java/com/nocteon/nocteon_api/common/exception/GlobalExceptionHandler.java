@@ -59,7 +59,7 @@ public class GlobalExceptionHandler {
                                                 + "' is missing. Expected: multipart/form-data",
                                 locale);
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "MISSING_PART", null));
         }
 
         @ExceptionHandler(MissingServletRequestParameterException.class)
@@ -71,7 +71,7 @@ public class GlobalExceptionHandler {
                                 "Required parameter '" + ex.getParameterName() + "' is missing",
                                 locale);
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "MISSING_PARAMETER", null));
         }
 
         @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -84,7 +84,7 @@ public class GlobalExceptionHandler {
                                 "Cannot read request body",
                                 locale);
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "INVALID_BODY", null));
         }
 
         @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
@@ -98,7 +98,7 @@ public class GlobalExceptionHandler {
                                                 + "' not supported",
                                 locale);
                 return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "UNSUPPORTED_MEDIA_TYPE", null));
         }
 
         @ExceptionHandler(MultipartException.class)
@@ -111,7 +111,7 @@ public class GlobalExceptionHandler {
                                 "Invalid multipart request",
                                 locale);
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "INVALID_MULTIPART", null));
         }
 
         @ExceptionHandler(MaxUploadSizeExceededException.class)
@@ -124,7 +124,7 @@ public class GlobalExceptionHandler {
                                 "Upload exceeds the maximum allowed limit",
                                 locale);
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "UPLOAD_TOO_LARGE", null));
         }
 
         @ExceptionHandler(MethodArgumentTypeMismatchException.class)
@@ -136,7 +136,7 @@ public class GlobalExceptionHandler {
                                 "Invalid value for parameter '" + ex.getName() + "'",
                                 locale);
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "INVALID_PARAMETER", null));
         }
 
         // ─── 400: Validation ───────────────────────────────────────────────────
@@ -154,7 +154,7 @@ public class GlobalExceptionHandler {
                                 .toList();
 
                 return ResponseEntity.badRequest()
-                                .body(ApiResponse.error(message, errors));
+                                .body(ApiResponse.error(message, errors, "VALIDATION_ERROR", null));
         }
 
         @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -170,7 +170,7 @@ public class GlobalExceptionHandler {
                                 .toList();
 
                 return ResponseEntity.badRequest()
-                                .body(ApiResponse.error(message, errors));
+                                .body(ApiResponse.error(message, errors, "VALIDATION_ERROR", null));
         }
 
         @ExceptionHandler(ConstraintViolationException.class)
@@ -186,7 +186,7 @@ public class GlobalExceptionHandler {
                                 .toList();
 
                 return ResponseEntity.badRequest()
-                                .body(ApiResponse.error(message, errors));
+                                .body(ApiResponse.error(message, errors, "VALIDATION_ERROR", null));
         }
 
         private String extractFieldPath(ConstraintViolation<?> violation) {
@@ -203,7 +203,7 @@ public class GlobalExceptionHandler {
                 String message = messageSource.getMessage("error.authentication.required", null, locale);
 
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "UNAUTHORIZED", null));
         }
 
         @ExceptionHandler(AccessDeniedException.class)
@@ -212,7 +212,7 @@ public class GlobalExceptionHandler {
                 String message = messageSource.getMessage("error.access.denied", null, locale);
 
                 return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "FORBIDDEN", null));
         }
 
         // ─── 404: Not Found ─────────────────────────────────────────────────────
@@ -222,7 +222,7 @@ public class GlobalExceptionHandler {
                 Locale locale = LocaleContextHolder.getLocale();
                 String message = messageSource.getMessage("error.unexpected", null, locale);
                 return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "NOT_FOUND", null));
         }
 
         // ─── 405: Method Not Allowed ────────────────────────────────────────────
@@ -235,7 +235,7 @@ public class GlobalExceptionHandler {
                                 new Object[] { ex.getMethod() },
                                 "HTTP method not supported", locale);
                 return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "METHOD_NOT_ALLOWED", null));
         }
 
         // ─── 409: Conflict ─────────────────────────────────────────────────────
@@ -284,7 +284,7 @@ public class GlobalExceptionHandler {
 
                 String message = messageSource.getMessage(messageKey, null, messageKey, locale);
                 return ResponseEntity.status(HttpStatus.CONFLICT)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "DATA_CONFLICT", null));
         }
 
         /** The unique-violation sentence, by the constraint/column the database named. */
@@ -352,7 +352,7 @@ public class GlobalExceptionHandler {
                 Locale locale = LocaleContextHolder.getLocale();
                 String message = messageSource.getMessage("error.validation.failed", null, locale);
                 return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
-                                .body(ApiResponse.error(message, ex.getFieldErrors()));
+                                .body(ApiResponse.error(message, ex.getFieldErrors(), "VALIDATION_ERROR", null));
         }
 
         @ExceptionHandler(OptionNotApplicableException.class)
@@ -375,7 +375,7 @@ public class GlobalExceptionHandler {
                                 ex.getMessageKey(), // fallback
                                 locale);
                 return ResponseEntity.status(ex.getStatus())
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, ex.getErrorCode(), ex.getDetails()));
         }
 
         // ─── Concurrency conflicts → 409, not 500 ────────────────────────────
@@ -394,7 +394,7 @@ public class GlobalExceptionHandler {
                                 "error.product.insufficientStock",
                                 locale);
                 return ResponseEntity.status(HttpStatus.CONFLICT)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "CONFLICT", null));
         }
 
         // ─── 500: Catch-all (log and return safe error) ───────────────────────
@@ -406,6 +406,6 @@ public class GlobalExceptionHandler {
                 String message = messageSource.getMessage("error.unexpected", null, locale);
 
                 return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                                .body(ApiResponse.error(message, null));
+                                .body(ApiResponse.error(message, null, "INTERNAL_ERROR", null));
         }
 }

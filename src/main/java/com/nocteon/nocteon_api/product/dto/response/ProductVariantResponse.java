@@ -25,7 +25,11 @@ public class ProductVariantResponse {
     private String imageUrl;
     private int stockQuantity;
     private int reservedQuantity;
+    /** Sellable units right now: stockQuantity - reservedQuantity (never negative). */
+    private int availableStock;
     private int reorderThreshold;
+    /** availableStock > 0 && availableStock <= reorderThreshold. */
+    private boolean lowStock;
     private Integer discountPercentage;
     private boolean isActive;
     private List<ProductOptionValueSummary> optionValues;

@@ -58,4 +58,22 @@ class PublicProductReadTest {
         // every translation, so an Arabic read still has one.
         assertThat(response.getCoffeeDetails().getStory()).isNotBlank();
     }
+
+    @Test
+    void variantsExposeSellableStockAndLowStockFlag() {
+        ProductResponse response = productService.getBySlug("brazil-mogiana");
+
+        assertThat(response.getVariants())
+                .as("the seeded product has variants")
+                .isNotEmpty();
+        assertThat(response.getVariants()).allSatisfy(variant -> {
+            assertThat(variant.getAvailableStock())
+                    .as("availableStock is stock minus reserved, never negative")
+                    .isEqualTo(Math.max(0, variant.getStockQuantity() - variant.getReservedQuantity()));
+            assertThat(variant.isLowStock())
+                    .as("lowStock is true only when some units remain and at/below the threshold")
+                    .isEqualTo(variant.getAvailableStock() > 0
+                            && variant.getAvailableStock() <= variant.getReorderThreshold());
+        });
+    }
 }

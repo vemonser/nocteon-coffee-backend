@@ -28,7 +28,7 @@ public class RestAuthenticationEntryPoint implements AuthenticationEntryPoint {
         response.setStatus(HttpStatus.UNAUTHORIZED.value());
         response.setContentType("application/json;charset=UTF-8");
 
-        ApiResponse<Void> body = ApiResponse.error("Authentication required. Please log in.", null);
+        ApiResponse<Void> body = ApiResponse.error("Authentication required. Please log in.", null, "UNAUTHORIZED", null);
         response.getWriter().write(objectMapper.writeValueAsString(body));
     }
 }
