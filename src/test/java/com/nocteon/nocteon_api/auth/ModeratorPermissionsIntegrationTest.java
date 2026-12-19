@@ -3,6 +3,7 @@ package com.nocteon.nocteon_api.auth;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.nocteon.nocteon_api.NocteonApiApplication;
+import com.nocteon.nocteon_api.auth.enums.Role;
 import com.nocteon.nocteon_api.auth.service.RoleService;
 import com.nocteon.nocteon_api.support.TestJwtKeys;
 
@@ -69,6 +71,40 @@ class ModeratorPermissionsIntegrationTest {
                 "product:update", "category:update",
                 "cart:notify", "settings:update", "promo:update",
                 "broadcast:create", "newsletter:update");
+    }
+
+    private static SimpleGrantedAuthority[] authorities(Role role) {
+        return role.getPermissions().stream()
+                .map(permission -> new SimpleGrantedAuthority(permission.getPermission()))
+                .toArray(SimpleGrantedAuthority[]::new);
+    }
+
+    @Test
+    void moderatorGlobalSearchOmitsPermissionGatedTypes() throws Exception {
+        mockMvc.perform(get("/api/dashboard/search")
+                        .param("query", "coffee")
+                        .with(user("moderator").authorities(authorities(Role.MODERATOR))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.countsByType.orders").exists())
+                .andExpect(jsonPath("$.data.countsByType.products").exists())
+                .andExpect(jsonPath("$.data.countsByType.categories").exists())
+                .andExpect(jsonPath("$.data.countsByType.users").doesNotExist())
+                .andExpect(jsonPath("$.data.countsByType['promo-codes']").doesNotExist())
+                .andExpect(jsonPath("$.data.countsByType['journal-posts']").doesNotExist());
+    }
+
+    @Test
+    void adminGlobalSearchIncludesAllTypes() throws Exception {
+        mockMvc.perform(get("/api/dashboard/search")
+                        .param("query", "coffee")
+                        .with(user("admin").authorities(authorities(Role.ADMIN))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.countsByType.orders").exists())
+                .andExpect(jsonPath("$.data.countsByType.users").exists())
+                .andExpect(jsonPath("$.data.countsByType.products").exists())
+                .andExpect(jsonPath("$.data.countsByType.categories").exists())
+                .andExpect(jsonPath("$.data.countsByType['promo-codes']").exists())
+                .andExpect(jsonPath("$.data.countsByType['journal-posts']").exists());
     }
 
 }

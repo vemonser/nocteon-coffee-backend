@@ -3,6 +3,8 @@ package com.nocteon.nocteon_api.search;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -22,6 +24,7 @@ import org.mockito.quality.Strictness;
 import com.nocteon.nocteon_api.auth.repository.UserRepository;
 import com.nocteon.nocteon_api.category.entity.Category;
 import com.nocteon.nocteon_api.category.repository.CategoryRepository;
+import com.nocteon.nocteon_api.common.enums.Permission;
 import com.nocteon.nocteon_api.journal.repository.JournalPostRepository;
 import com.nocteon.nocteon_api.order.repository.OrderRepository;
 import com.nocteon.nocteon_api.product.entity.Product;
@@ -63,6 +66,21 @@ class GlobalSearchServiceCountTest {
 
     @InjectMocks
     private GlobalSearchService globalSearchService;
+
+    private static final Set<String> ALL_READ_AUTHORITIES = Set.of(
+            Permission.ORDER_READ.getPermission(),
+            Permission.USER_READ.getPermission(),
+            Permission.PRODUCT_READ.getPermission(),
+            Permission.CATEGORY_READ.getPermission(),
+            Permission.PROMO_READ.getPermission(),
+            Permission.JOURNAL_READ.getPermission());
+
+    /** MODERATOR's search-visible reads: orders, products and categories only. */
+    private static final Set<String> MODERATOR_AUTHORITIES = Set.of(
+            "dashboard:read",
+            Permission.ORDER_READ.getPermission(),
+            Permission.PRODUCT_READ.getPermission(),
+            Permission.CATEGORY_READ.getPermission());
 
     /**
      * {@code count} products that the service can actually render, since the row query feeds a
@@ -111,7 +129,7 @@ class GlobalSearchServiceCountTest {
         when(productRepository.searchProducts(anyString(), any())).thenReturn(products(5));
         when(productRepository.countSearchProducts(anyString())).thenReturn(12L);
 
-        GlobalSearchResponse response = globalSearchService.search("coffee");
+        GlobalSearchResponse response = globalSearchService.search("coffee", ALL_READ_AUTHORITIES);
 
         assertThat(response.getResults())
                 .as("the per-type page stays capped, so the UI still has something to show")
@@ -132,7 +150,7 @@ class GlobalSearchServiceCountTest {
         when(orderRepository.countSearchOrders(anyString())).thenReturn(1L);
         when(userRepository.countSearchUsers(anyString())).thenReturn(40L);
 
-        GlobalSearchResponse response = globalSearchService.search("coffee");
+        GlobalSearchResponse response = globalSearchService.search("coffee", ALL_READ_AUTHORITIES);
 
         assertThat(response.getCountsByType())
                 .as("keyed by SearchResultType.getRouteSegment() so the client gets a stable key")
@@ -159,7 +177,7 @@ class GlobalSearchServiceCountTest {
         stubCountsOnly();
         when(userRepository.countSearchUsers(anyString())).thenReturn(137L);
 
-        GlobalSearchResponse response = globalSearchService.search("al");
+        GlobalSearchResponse response = globalSearchService.search("al", ALL_READ_AUTHORITIES);
 
         assertThat(response.getTotalCount())
                 .as("137 users match; the count must not collapse to the five returned")
@@ -169,7 +187,7 @@ class GlobalSearchServiceCountTest {
     @Test
     @DisplayName("a query too short to search returns nothing and touches no repository")
     void tooShortQueryReturnsNothing() {
-        GlobalSearchResponse response = globalSearchService.search("a");
+        GlobalSearchResponse response = globalSearchService.search("a", ALL_READ_AUTHORITIES);
 
         assertThat(response.getResults()).isEmpty();
         assertThat(response.getTotalCount()).isZero();
@@ -182,9 +200,53 @@ class GlobalSearchServiceCountTest {
     @Test
     @DisplayName("a blank or whitespace query returns nothing and touches no repository")
     void blankQueryReturnsNothing() {
-        assertThat(globalSearchService.search(null).getTotalCount()).isZero();
-        assertThat(globalSearchService.search("").getTotalCount()).isZero();
-        assertThat(globalSearchService.search("   ").getTotalCount()).isZero();
+        assertThat(globalSearchService.search(null, ALL_READ_AUTHORITIES).getTotalCount()).isZero();
+        assertThat(globalSearchService.search("", ALL_READ_AUTHORITIES).getTotalCount()).isZero();
+        assertThat(globalSearchService.search("   ", ALL_READ_AUTHORITIES).getTotalCount()).isZero();
+
+        verifyNoInteractions(productRepository, userRepository, categoryRepository,
+                orderRepository, promoCodeRepository, journalPostRepository);
+    }
+
+    @Test
+    @DisplayName("MODERATOR search excludes users, promo codes and journal posts")
+    void moderatorSearchSkipsTypesWithoutReadPermission() {
+        stubRowsOnly();
+        stubCountsOnly();
+        when(orderRepository.countSearchOrders(anyString())).thenReturn(2L);
+        when(productRepository.countSearchProducts(anyString())).thenReturn(7L);
+        when(categoryRepository.countSearchCategories(anyString())).thenReturn(3L);
+        when(userRepository.countSearchUsers(anyString())).thenReturn(40L);
+        when(promoCodeRepository.countSearchPromoCodes(anyString())).thenReturn(5L);
+        when(journalPostRepository.countSearchJournalPosts(anyString())).thenReturn(9L);
+
+        GlobalSearchResponse response = globalSearchService.search("coffee", MODERATOR_AUTHORITIES);
+
+        assertThat(response.getCountsByType())
+                .containsOnlyKeys("orders", "products", "categories")
+                .containsEntry("orders", 2)
+                .containsEntry("products", 7)
+                .containsEntry("categories", 3);
+        assertThat(response.getTotalCount())
+                .as("hidden types must not contribute to the reported total")
+                .isEqualTo(12);
+
+        verify(userRepository, never()).searchUsers(anyString(), any());
+        verify(userRepository, never()).countSearchUsers(anyString());
+        verify(promoCodeRepository, never()).searchPromoCodes(anyString(), any());
+        verify(promoCodeRepository, never()).countSearchPromoCodes(anyString());
+        verify(journalPostRepository, never()).searchJournalPosts(anyString(), any());
+        verify(journalPostRepository, never()).countSearchJournalPosts(anyString());
+    }
+
+    @Test
+    @DisplayName("a caller with no read authority gets nothing and touches no repository")
+    void callerWithoutReadAuthoritiesGetsNothing() {
+        GlobalSearchResponse response = globalSearchService.search("coffee", Set.of());
+
+        assertThat(response.getResults()).isEmpty();
+        assertThat(response.getTotalCount()).isZero();
+        assertThat(response.getCountsByType()).isEmpty();
 
         verifyNoInteractions(productRepository, userRepository, categoryRepository,
                 orderRepository, promoCodeRepository, journalPostRepository);

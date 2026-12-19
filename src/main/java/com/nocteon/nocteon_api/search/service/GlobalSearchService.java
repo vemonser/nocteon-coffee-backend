@@ -1,9 +1,12 @@
 package com.nocteon.nocteon_api.search.service;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.ArrayList;
+import java.util.Set;
 
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.data.domain.PageRequest;
@@ -14,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.nocteon.nocteon_api.category.entity.CategoryTranslation;
 import com.nocteon.nocteon_api.category.repository.CategoryRepository;
 import com.nocteon.nocteon_api.auth.repository.UserRepository;
+import com.nocteon.nocteon_api.common.enums.Permission;
 import com.nocteon.nocteon_api.journal.entity.JournalPostTranslation;
 import com.nocteon.nocteon_api.journal.repository.JournalPostRepository;
 import com.nocteon.nocteon_api.order.repository.OrderRepository;
@@ -59,7 +63,7 @@ public class GlobalSearchService {
      * mirror the row queries' predicates.
      */
     @Transactional(readOnly = true)
-    public GlobalSearchResponse search(String query) {
+    public GlobalSearchResponse search(String query, Collection<String> authorities) {
         if (query == null || query.trim().length() < MIN_QUERY_LENGTH) {
             return GlobalSearchResponse.builder()
                     .results(List.of())
@@ -68,38 +72,61 @@ public class GlobalSearchService {
                     .build();
         }
 
+        Set<String> granted = authorities == null ? Set.of() : new HashSet<>(authorities);
         String trimmedQuery = query.trim();
         // Deliberately unsorted: every row query carries its own relevance ORDER BY. Passing a sort
         // here would make Spring Data append a second ORDER BY clause, which is a SQL error.
         Pageable limit = PageRequest.of(0, RESULTS_PER_TYPE);
 
         List<SearchResultDto> results = new ArrayList<>();
-        results.addAll(searchOrders(trimmedQuery, limit));
-        results.addAll(searchUsers(trimmedQuery, limit));
-        results.addAll(searchProducts(trimmedQuery, limit));
-        results.addAll(searchCategories(trimmedQuery, limit));
-        results.addAll(searchPromoCodes(trimmedQuery, limit));
-        results.addAll(searchJournalPosts(trimmedQuery, limit));
-
         Map<String, Integer> countsByType = new LinkedHashMap<>();
-        countsByType.put(SearchResultType.ORDER.getRouteSegment(),
-                toCount(orderRepository.countSearchOrders(trimmedQuery)));
-        countsByType.put(SearchResultType.USER.getRouteSegment(),
-                toCount(userRepository.countSearchUsers(trimmedQuery)));
-        countsByType.put(SearchResultType.PRODUCT.getRouteSegment(),
-                toCount(productRepository.countSearchProducts(trimmedQuery)));
-        countsByType.put(SearchResultType.CATEGORY.getRouteSegment(),
-                toCount(categoryRepository.countSearchCategories(trimmedQuery)));
-        countsByType.put(SearchResultType.PROMO_CODE.getRouteSegment(),
-                toCount(promoCodeRepository.countSearchPromoCodes(trimmedQuery)));
-        countsByType.put(SearchResultType.JOURNAL_POST.getRouteSegment(),
-                toCount(journalPostRepository.countSearchJournalPosts(trimmedQuery)));
+
+        if (canRead(granted, Permission.ORDER_READ)) {
+            results.addAll(searchOrders(trimmedQuery, limit));
+            countsByType.put(SearchResultType.ORDER.getRouteSegment(),
+                    toCount(orderRepository.countSearchOrders(trimmedQuery)));
+        }
+        if (canRead(granted, Permission.USER_READ)) {
+            results.addAll(searchUsers(trimmedQuery, limit));
+            countsByType.put(SearchResultType.USER.getRouteSegment(),
+                    toCount(userRepository.countSearchUsers(trimmedQuery)));
+        }
+        if (canRead(granted, Permission.PRODUCT_READ)) {
+            results.addAll(searchProducts(trimmedQuery, limit));
+            countsByType.put(SearchResultType.PRODUCT.getRouteSegment(),
+                    toCount(productRepository.countSearchProducts(trimmedQuery)));
+        }
+        if (canRead(granted, Permission.CATEGORY_READ)) {
+            results.addAll(searchCategories(trimmedQuery, limit));
+            countsByType.put(SearchResultType.CATEGORY.getRouteSegment(),
+                    toCount(categoryRepository.countSearchCategories(trimmedQuery)));
+        }
+        if (canRead(granted, Permission.PROMO_READ)) {
+            results.addAll(searchPromoCodes(trimmedQuery, limit));
+            countsByType.put(SearchResultType.PROMO_CODE.getRouteSegment(),
+                    toCount(promoCodeRepository.countSearchPromoCodes(trimmedQuery)));
+        }
+        if (canRead(granted, Permission.JOURNAL_READ)) {
+            results.addAll(searchJournalPosts(trimmedQuery, limit));
+            countsByType.put(SearchResultType.JOURNAL_POST.getRouteSegment(),
+                    toCount(journalPostRepository.countSearchJournalPosts(trimmedQuery)));
+        }
 
         return GlobalSearchResponse.builder()
                 .results(results)
                 .totalCount(countsByType.values().stream().mapToInt(Integer::intValue).sum())
                 .countsByType(countsByType)
                 .build();
+    }
+
+    /**
+     * The search is gated on {@code dashboard:read}, which MODERATOR holds, but each result type
+     * belongs to a surface with its own read permission. Searching a type the caller cannot open
+     * leaks that resource (users, promo codes, unpublished journal posts), so the type is included
+     * only when the caller holds its read authority.
+     */
+    private static boolean canRead(Set<String> granted, Permission permission) {
+        return granted.contains(permission.getPermission());
     }
 
     /** Narrows a count to {@code int} so a pathological match set cannot overflow the DTO. */
