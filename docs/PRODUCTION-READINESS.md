@@ -4,7 +4,7 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1242 tests, 0 failures, 0 errors (main @ 1458fb4, 2026-12-19).
+- `./mvnw -B verify` — 1246 tests, 0 failures, 0 errors (main @ 35e7f02, 2026-12-19).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -12,6 +12,11 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
   a per-account request budget (10/hour per normalized e-mail, shared across
   IPs) on top of the per-IP buckets and the per-code five-failure burn
   (`OtpAttemptLimitIntegrationTest`, `PasswordLifecycleIntegrationTest`).
+- Global search: result types are filtered by the caller's read authority
+  (orders→`order:read`, users→`user:read`, products→`product:read`,
+  categories→`category:read`, promo codes→`promo:read`, journal→`journal:read`);
+  hidden types are neither returned nor counted
+  (`GlobalSearchServiceCountTest`, `ModeratorPermissionsIntegrationTest`).
 - Money invariants: refunds serialized on the order row (`CHECK amount > 0`),
   a later failed payment attempt cannot cancel a paid order, a late capture
   after the unpaid sweep is recorded, refunds target the PAID attempt.
@@ -38,7 +43,7 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 - [ ] `CORS_ALLOWED_ORIGINS` names the real storefront/dashboard origins.
 - [ ] `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` set (the local
       `postgres/postgres` defaults are rejected by `ProdConfigGuard`).
-- [ ] `git push origin main` (main is 30 commits ahead of origin/main).
+- [ ] `git push origin main` (main is 32 commits ahead of origin/main).
 - [ ] `SPRING_PROFILES_ACTIVE=prod`.
 - [ ] Migration dry-run for V26 (`scheduler_locks`) and V27
       (`order_refunds.amount > 0`) against a production copy.
@@ -68,7 +73,6 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 
 Reported by the adversarial, security and business-logic reviews:
 
-- Global search leaks users/promos to MODERATOR.
 - Partial refund marks the order `REFUNDED`, understating revenue and
   re-opening `retryPayment`.
 - COD revenue is never counted (`payment_status` stays PENDING).
