@@ -4,7 +4,7 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1284 tests, 0 failures, 0 errors (main @ 390526a, 2026-12-19).
+- `./mvnw -B verify` — 1284 tests, 0 failures, 0 errors (main @ 69ef493, 2026-12-19).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -82,19 +82,25 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
   and reuses a still-PENDING attempt's stored payment URL (`payments.payment_url`,
   V31) instead of creating a duplicate attempt; V32 adds unique indexes on
   `payments(order_id, attempt_number)` and non-null `provider_order_id`.
-  `OnlinePaymentFlowIntegrationTest` includes a real two-thread concurrent retry
-  race asserting one new attempt and one shared URL.
+  `OnlinePaymentFlowIntegrationTest` holds the first retry inside payment
+  initiation and proves the second waits for the order lock instead of calling
+  the gateway; both return one shared URL and only one new attempt is created.
 - Customer order detail: `GET /api/orders/{id}` is owner-scoped (`order:read` +
   `findByIdAndUserId`); another customer gets 404 `ORDER_NOT_FOUND`
   (`OnlinePaymentFlowIntegrationTest`).
 - Payment e-mails: a declined retryable attempt sends `PAYMENT_FAILED` with
-  `orderUrl` and `retryUrl`; order confirmation and payment success carry
-  `orderUrl`. Links use the locale-prefixed storefront route
-  `/{en|ar}/account/orders/{id}`; `retryUrl` adds `?retry=1`. Duplicate failure
-  webhooks send no second e-mail. Mail `AFTER_COMMIT` listeners run with
-  `REQUIRES_NEW` because Spring 7 invokes them in `afterCompletion` while the
-  original EntityManager is still bound (a joined call fails with "No active
-  transaction"); integration tests mock Brevo so no real egress occurs.
+  the latest FAILED attempt's amount/currency, `orderUrl` and `retryUrl`; order
+  confirmation and payment success carry `orderUrl`. Links use the
+  locale-prefixed storefront route `/{en|ar}/account/orders/{id}`; `retryUrl`
+  adds `?retry=1`. Duplicate failure webhooks send no second e-mail. Mail
+  `AFTER_COMMIT` listeners run on `emailTaskExecutor` with `REQUIRES_NEW`
+  because Spring 7 invokes them in `afterCompletion` while the original
+  EntityManager is still bound: a joined call fails with "No active
+  transaction", and a synchronous REQUIRES_NEW would hold one pooled connection
+  while waiting for a second. Integration tests mock Brevo for inspected sends;
+  test properties point Brevo at localhost so the suite never uses real egress
+  (`OrderInvoiceIntegrationTest`, `OrderAuditCoverageIntegrationTest`,
+  `OnlinePaymentFlowIntegrationTest`, `OrderEmailLinksTest`).
 - COD refunds are manual cash records (no gateway payment exists): the refund
   row carries `gatewayReference = null` / `manual = true`; partial keeps PAID,
   full sets REFUNDED (`OrderRefundServiceTest`).
