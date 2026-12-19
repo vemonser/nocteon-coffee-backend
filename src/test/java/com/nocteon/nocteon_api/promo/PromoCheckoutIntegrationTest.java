@@ -294,8 +294,10 @@ class PromoCheckoutIntegrationTest {
         long firstOrder = createOrder(customerA, PaymentMethod.ONLINE, promo.getCode(), 201);
         assertThat(redemptionRows(firstOrder)).isEqualTo(1);
 
-        // Make the checkout old enough for the real sweep to pick it up.
-        jdbcTemplate.update("update orders set created_at = now() - interval '2 hours' where id = ?",
+        // Make the checkout old enough for the real sweep to pick it up
+        // (the sweep measures the timeout from payment_attempt_at/created_at).
+        jdbcTemplate.update("update orders set created_at = now() - interval '2 hours', "
+                + "payment_attempt_at = now() - interval '2 hours' where id = ?",
                 firstOrder);
 
         expiryService.cancelExpiredUnpaidOrders();
@@ -313,7 +315,7 @@ class PromoCheckoutIntegrationTest {
     }
 
     @Test
-    void failedPaymentReleasesTheRedemptionAndARetrySucceeds() throws Exception {
+    void failedPaymentStaysRetryableAndExpiryReleasesTheRedemption() throws Exception {
         PromoCode promo = savePromo("FAIL-" + suffix, 10, 1, 1, null,
                 Instant.now().minusSeconds(3600), Instant.now().plusSeconds(3600));
 
@@ -334,17 +336,37 @@ class PromoCheckoutIntegrationTest {
 
         deliverFailureWebhook(firstOrder);
 
+        Order afterFailure = orderRepository.findById(firstOrder).orElseThrow();
+        assertThat(afterFailure.getStatus())
+                .as("a declined attempt leaves the order pending so the buyer can retry")
+                .isEqualTo(OrderStatus.PENDING);
+        assertThat(afterFailure.getPaymentStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from order_status_history where order_id = ? "
+                        + "and from_status = 'PENDING' and to_status = 'CANCELLED'",
+                Integer.class, firstOrder))
+                .as("status did not change, so no status history was written")
+                .isZero();
+        assertThat(activeRedemptionRows(firstOrder))
+                .as("the promo stays held while the order can still be paid")
+                .isEqualTo(1);
+
+        // Only the unpaid timeout cancels the order, restores stock and releases the promo.
+        jdbcTemplate.update("update orders set created_at = now() - interval '2 hours', "
+                + "payment_attempt_at = now() - interval '2 hours' where id = ?", firstOrder);
+        expiryService.cancelExpiredUnpaidOrders();
+
         assertThat(orderRepository.findById(firstOrder).orElseThrow().getStatus())
                 .isEqualTo(OrderStatus.CANCELLED);
         assertThat(jdbcTemplate.queryForObject(
                 "select count(*) from order_status_history where order_id = ? "
                         + "and from_status = 'PENDING' and to_status = 'CANCELLED' "
-                        + "and changed_by = 'system:payment-webhook'",
+                        + "and changed_by = 'system:expiry-sweep'",
                 Integer.class, firstOrder))
-                .as("the webhook status change writes its history row")
+                .as("the expiry sweep writes the cancellation history")
                 .isEqualTo(1);
         assertThat(activeRedemptionRows(firstOrder))
-                .as("the failed payment releases the redemption")
+                .as("the cancelled order releases its promo redemption")
                 .isZero();
 
         // The same customer tries again: the released row must not block the cap.

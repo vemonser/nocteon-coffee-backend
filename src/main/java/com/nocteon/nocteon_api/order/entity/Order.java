@@ -78,6 +78,15 @@ public class Order extends SoftDeletableEntity {
     @Builder.Default
     private PaymentMethod paymentMethod = PaymentMethod.ONLINE;
 
+    /**
+     * When the current/last payment attempt was initiated. The expiry sweep
+     * measures the unpaid timeout from here (falling back to createdAt), so a
+     * retry while the buyer is paying renews their window instead of letting an
+     * old order be cancelled mid-payment.
+     */
+    @Column(name = "payment_attempt_at")
+    private Instant paymentAttemptAt;
+
     @Column(name = "discount_amount", precision = 10, scale = 2)
     private BigDecimal discountAmount;
 

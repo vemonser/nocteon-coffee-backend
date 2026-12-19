@@ -1,6 +1,7 @@
 package com.nocteon.nocteon_api.order.service;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
@@ -142,6 +143,7 @@ public class OrderService {
                                 .shippingCost(shippingCost)
                                 .paymentMethod(request.getPaymentMethod())
                                 .status(initialStatus)
+                                .paymentAttemptAt(Instant.now())
                                 .promoCode(appliedPromoCode)
                                 .discountAmount(discountAmount)
                                 .notes(request.getNotes())
@@ -266,13 +268,24 @@ public class OrderService {
                 Order order = orderRepository.findByIdAndUserId(orderId, principal.getUserId())
                                 .orElseThrow(OrderNotFoundException::new);
 
-                if (order.getPaymentStatus() == PaymentStatus.PAID) {
-                        throw new OrderNotPayableException("Order is already paid.");
+                if (order.getPaymentMethod() != PaymentMethod.ONLINE) {
+                        throw new OrderNotPayableException("cash on delivery orders are paid on delivery");
                 }
 
-                if (order.getStatus() == OrderStatus.CANCELLED) {
-                        throw new OrderNotPayableException("Order is cancelled.");
+                if (order.getStatus() != OrderStatus.PENDING) {
+                        throw new OrderNotPayableException("order is not awaiting payment");
                 }
+
+                if (order.getPaymentStatus() != PaymentStatus.PENDING
+                                && order.getPaymentStatus() != PaymentStatus.FAILED) {
+                        throw new OrderNotPayableException("order is already paid or refunded");
+                }
+
+                // A new attempt is live: clear a previous FAILED flag and renew
+                // the unpaid timeout so the sweep cannot cancel mid-payment.
+                order.setPaymentStatus(PaymentStatus.PENDING);
+                order.setPaymentAttemptAt(Instant.now());
+                orderRepository.save(order);
 
                 Address address = order.getAddress();
 

@@ -130,18 +130,24 @@ public class OrderRefundService {
                                 .findFirstByOrderIdAndStatusOrderByPaidAtDesc(orderId, PaymentStatus.PAID)
                                 .orElse(null);
 
+                String gatewayReference;
                 if (payment == null) {
-                        // There is no payment to refund: the order was never
-                        // paid through the gateway, so there is nothing to
-                        // give back and nothing to record.
-                        throw new InvalidRefundException("error.order.refundNotPaid");
+                        if (order.getPaymentMethod() != com.nocteon.nocteon_api.payment.enums.PaymentMethod.CASH_ON_DELIVERY) {
+                                // Online money must have a gateway payment to
+                                // return through; without one it was never paid.
+                                throw new InvalidRefundException("error.order.refundNotPaid");
+                        }
+                        // Cash on delivery has no gateway payment: the cash is
+                        // handed back outside the system. Record a manual
+                        // refund row (gatewayReference left null).
+                        gatewayReference = null;
+                } else {
+                        // The MONEY LEAVES THE STORE HERE. The refund is recorded
+                        // only when the gateway has accepted it — a refund row
+                        // without a gateway reference would be a promise the store
+                        // cannot keep.
+                        gatewayReference = paymentService.refund(payment, request.getAmount());
                 }
-
-                // The MONEY LEAVES THE STORE HERE. The refund is recorded
-                // only when the gateway has accepted it — a refund row
-                // without a gateway reference would be a promise the store
-                // cannot keep.
-                String gatewayReference = paymentService.refund(payment, request.getAmount());
 
                 OrderRefund refund = refundRepository.save(new OrderRefund(
                                 order,

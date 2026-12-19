@@ -3,6 +3,7 @@ package com.nocteon.nocteon_api.payment.repository;
 import com.nocteon.nocteon_api.payment.entity.Payment;
 import com.nocteon.nocteon_api.payment.enums.PaymentStatus;
 
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -32,6 +33,8 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
      * successful one), so "the payment of an order" is the newest attempt.
      */
     Optional<Payment> findFirstByOrderIdOrderByAttemptNumberDesc(Long orderId);
+
+    List<Payment> findByOrderIdOrderByAttemptNumberAsc(Long orderId);
 
     int countByOrderId(Long orderId);
 }

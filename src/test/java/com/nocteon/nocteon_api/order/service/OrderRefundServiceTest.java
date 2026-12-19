@@ -194,6 +194,55 @@ class OrderRefundServiceTest {
     }
 
     @Test
+    void aDeliveredCodOrderIsRefundedManuallyWithoutCallingTheGateway() {
+        Order order = Order.builder()
+                .id(1L)
+                .status(com.nocteon.nocteon_api.order.enums.OrderStatus.DELIVERED)
+                .paymentMethod(com.nocteon.nocteon_api.payment.enums.PaymentMethod.CASH_ON_DELIVERY)
+                .paymentStatus(PaymentStatus.PAID)
+                .totalAmount(new BigDecimal("120.50"))
+                .build();
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(paymentRepository.findFirstByOrderIdAndStatusOrderByPaidAtDesc(1L, PaymentStatus.PAID))
+                .thenReturn(Optional.empty());
+        when(refundRepository.findByOrderIdOrderByCreatedAtAsc(1L)).thenReturn(List.of());
+        when(refundRepository.save(any(OrderRefund.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        OrderRefundResponse response = orderRefundService.refund(1L, request("50.00"), "admin");
+
+        assertThat(response.getAmount()).isEqualByComparingTo("50.00");
+        assertThat(response.isManual())
+                .as("cash on delivery has no gateway payment: the refund is a manual cash return")
+                .isTrue();
+        assertThat(response.getGatewayReference()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(paymentService);
+        assertThat(order.getPaymentStatus())
+                .as("partial manual refund keeps the delivered COD order PAID")
+                .isEqualTo(PaymentStatus.PAID);
+    }
+
+    @Test
+    void aFullManualCodRefundMarksTheOrderRefunded() {
+        Order order = Order.builder()
+                .id(1L)
+                .status(com.nocteon.nocteon_api.order.enums.OrderStatus.DELIVERED)
+                .paymentMethod(com.nocteon.nocteon_api.payment.enums.PaymentMethod.CASH_ON_DELIVERY)
+                .paymentStatus(PaymentStatus.PAID)
+                .totalAmount(new BigDecimal("120.50"))
+                .build();
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(paymentRepository.findFirstByOrderIdAndStatusOrderByPaidAtDesc(1L, PaymentStatus.PAID))
+                .thenReturn(Optional.empty());
+        when(refundRepository.findByOrderIdOrderByCreatedAtAsc(1L)).thenReturn(List.of());
+        when(refundRepository.save(any(OrderRefund.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        OrderRefundResponse response = orderRefundService.refund(1L, request("120.50"), "admin");
+
+        assertThat(response.isManual()).isTrue();
+        assertThat(order.getPaymentStatus()).isEqualTo(PaymentStatus.REFUNDED);
+    }
+
+    @Test
     void throwsWhenTheOrderDoesNotExist() {
         when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.empty());
 

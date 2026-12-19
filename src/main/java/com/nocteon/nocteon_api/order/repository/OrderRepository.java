@@ -126,8 +126,16 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
          * and older than the cutoff. The expiry sweep cancels these and gives
          * their stock back to the shelf.
          */
-        List<Order> findByStatusAndPaymentStatusAndCreatedAtBefore(
-                        OrderStatus status, PaymentStatus paymentStatus, Instant cutoff);
+        @Query("""
+                        SELECT o FROM Order o
+                        WHERE o.status = :status
+                          AND o.paymentStatus IN :paymentStatuses
+                          AND COALESCE(o.paymentAttemptAt, o.createdAt) < :cutoff
+                        """)
+        List<Order> findExpiredUnpaidOrders(
+                        @Param("status") OrderStatus status,
+                        @Param("paymentStatuses") java.util.Collection<PaymentStatus> paymentStatuses,
+                        @Param("cutoff") Instant cutoff);
 
         @Query("""
                         SELECT DISTINCT o FROM Order o

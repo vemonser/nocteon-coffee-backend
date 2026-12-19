@@ -340,8 +340,10 @@ class CheckoutStockBehaviourTest {
                                     .build())))
                     .build();
             Payment payment = paymentFor(unpaid);
-            when(orderRepository.findByStatusAndPaymentStatusAndCreatedAtBefore(
-                    eq(OrderStatus.PENDING), eq(PaymentStatus.PENDING), any(Instant.class)))
+            when(orderRepository.findExpiredUnpaidOrders(
+                    eq(OrderStatus.PENDING),
+                    eq(List.of(PaymentStatus.PENDING, PaymentStatus.FAILED)),
+                    any(Instant.class)))
                     .thenReturn(List.of(unpaid));
             // The sweep moves the order through the state machine, which
             // re-reads it by id.
@@ -394,14 +396,13 @@ class CheckoutStockBehaviourTest {
         }
 
         /**
-         * A failure webhook must restore stock exactly once.
-         *
-         * <p>Paymob can deliver the same callback more than once. Restoring
-         * stock on every delivery would create stock out of nowhere.
+         * A declined attempt stays retryable: the order remains PENDING, the
+         * reservation is NOT released yet (the buyer may pay with another card
+         * until the expiry sweep), and duplicate callbacks do not change that.
          */
         @Test
-        @DisplayName("a failure webhook restores stock exactly once, however many times it arrives")
-        void failureWebhookRestoresStockOnce() {
+        @DisplayName("a failure webhook keeps the order pending and retryable; stock is not released")
+        void failureWebhookLeavesOrderRetryable() {
             ProductVariant variant = variant(1L, 0);
             Order order = Order.builder()
                     .id(70L)
@@ -416,17 +417,17 @@ class CheckoutStockBehaviourTest {
             Payment payment = paymentFor(order);
 
             deliverWebhook(false, 70L, payment);
-            int afterFirst = variant.getStockQuantity();
-
             deliverWebhook(false, 70L, payment);
             deliverWebhook(false, 70L, payment);
 
-            assertThat(afterFirst)
-                    .as("the first failure callback restores the unit")
-                    .isEqualTo(1);
+            assertThat(order.getStatus())
+                    .as("a declined attempt does not cancel the order — the buyer can retry")
+                    .isEqualTo(OrderStatus.PENDING);
+            assertThat(order.getPaymentStatus()).isEqualTo(PaymentStatus.FAILED);
+            assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
             assertThat(variant.getStockQuantity())
-                    .as("duplicate callbacks do not create stock out of thin air")
-                    .isEqualTo(1);
+                    .as("stock stays reserved; the expiry sweep releases it after the timeout")
+                    .isEqualTo(0);
         }
     }
 

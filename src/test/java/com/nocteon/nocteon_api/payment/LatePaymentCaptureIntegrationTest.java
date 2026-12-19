@@ -221,10 +221,10 @@ class LatePaymentCaptureIntegrationTest {
                 .isGreaterThanOrEqualTo(1);
     }
 
-    // ─── a failed payment releases the promo redemption ───────────────────
+    // ─── a failed payment stays retryable; expiry releases the redemption ──
 
     @Test
-    void failedPaymentReleasesThePromoRedemption() throws Exception {
+    void failedPaymentKeepsTheOrderRetryableAndPromoHeld() throws Exception {
         PromoCode promo = savePromo("LATE-PROMO-" + suffix);
         Order order = saveOrder(OrderStatus.PENDING, PaymentStatus.PENDING, promo);
         redemptionRepository.save(PromoCodeRedemption.builder()
@@ -238,7 +238,10 @@ class LatePaymentCaptureIntegrationTest {
         deliverFailureWebhook(order.getId());
 
         Order savedOrder = orderRepository.findById(order.getId()).orElseThrow();
-        assertThat(savedOrder.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(savedOrder.getStatus())
+                .as("a declined attempt leaves the order payable again")
+                .isEqualTo(OrderStatus.PENDING);
+        assertThat(savedOrder.getPaymentStatus()).isEqualTo(PaymentStatus.FAILED);
         assertThat(paymentRepository.findById(payment.getId()).orElseThrow().getStatus())
                 .isEqualTo(PaymentStatus.FAILED);
 
@@ -246,13 +249,13 @@ class LatePaymentCaptureIntegrationTest {
                 "select count(*) from promo_code_redemptions where order_id = ? and released_at is null",
                 Integer.class, order.getId());
         assertThat(activeRedemptions)
-                .as("a failed payment must stop counting against the promo caps")
-                .isZero();
+                .as("the promo stays held while retry is possible")
+                .isEqualTo(1);
 
         Instant releasedAt = jdbcTemplate.queryForObject(
                 "select released_at from promo_code_redemptions where order_id = ?",
                 Instant.class, order.getId());
-        assertThat(releasedAt).isNotNull();
+        assertThat(releasedAt).isNull();
     }
 
     // ─── a success after the expiry sweep marked the payment FAILED ───────

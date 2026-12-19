@@ -98,7 +98,7 @@ public class OrderController {
         }
 
         @PostMapping("/orders/{orderId}/payment/retry")
-        @PreAuthorize("hasAuthority('order:update')")
+        @PreAuthorize("hasAuthority('order:read')")
         public ResponseEntity<ApiResponse<OrderPaymentResponse>> retryPayment(
                         @PathVariable Long orderId,
                         @AuthenticationPrincipal UserPrincipal principal) {

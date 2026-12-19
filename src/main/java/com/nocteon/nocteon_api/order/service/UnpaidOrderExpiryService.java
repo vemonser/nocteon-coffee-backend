@@ -54,9 +54,10 @@ public class UnpaidOrderExpiryService {
     @Transactional
     public int cancelExpiredUnpaidOrders() {
         Instant cutoff = Instant.now().minus(unpaidTimeoutMinutes, ChronoUnit.MINUTES);
-        List<Order> expired = orderRepository
-                .findByStatusAndPaymentStatusAndCreatedAtBefore(
-                        OrderStatus.PENDING, PaymentStatus.PENDING, cutoff);
+        List<Order> expired = orderRepository.findExpiredUnpaidOrders(
+                OrderStatus.PENDING,
+                List.of(PaymentStatus.PENDING, PaymentStatus.FAILED),
+                cutoff);
 
         for (Order order : expired) {
             // The status change goes through the state machine, so the

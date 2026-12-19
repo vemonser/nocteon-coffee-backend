@@ -246,16 +246,12 @@ public class PaymentService {
             if (!orderTerminal
                     && orderPaymentStatusBefore != PaymentStatus.PAID
                     && order.getStatus() == OrderStatus.PENDING) {
-                order.setStatus(OrderStatus.CANCELLED);
+                // A declined attempt is retryable: keep the order PENDING,
+                // its stock reservation and promo redemption alive so the
+                // buyer can retry (payment_status FAILED shows the decline).
+                // The unpaid sweep still cancels the order after the timeout,
+                // releasing stock, promo and writing the cancellation history.
                 order.setPaymentStatus(PaymentStatus.FAILED);
-                historyRepository.save(new OrderStatusHistory(order, OrderStatus.PENDING,
-                        OrderStatus.CANCELLED, "Payment failed via Paymob webhook",
-                        "system:payment-webhook", false));
-                order.getItems().forEach(item -> variantRepository.releaseStock(
-                        item.getProductVariant().getId(), item.getQuantity()));
-                // BR-035: this order will never be paid, so its promo stops
-                // counting. A paid order's redemption is not released.
-                promoCodeService.releaseRedemption(order.getId());
             } else {
                 log.warn("Failure webhook for order {} (status {}, payment {}) — order left untouched",
                         order.getId(), order.getStatus(), orderPaymentStatusBefore);
