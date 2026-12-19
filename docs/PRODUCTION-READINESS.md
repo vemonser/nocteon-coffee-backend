@@ -47,7 +47,7 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 - [ ] `CORS_ALLOWED_ORIGINS` names the real storefront/dashboard origins.
 - [ ] `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` set (the local
       `postgres/postgres` defaults are rejected by `ProdConfigGuard`).
-- [ ] `git push origin main` (main is 34 commits ahead of origin/main).
+- [x] `git push origin main` — pushed 2026-12-19 (origin/main @ 95119f9).
 - [ ] `SPRING_PROFILES_ACTIVE=prod`.
 - [ ] Migration dry-run for V26 (`scheduler_locks`) and V27
       (`order_refunds.amount > 0`) against a production copy.
