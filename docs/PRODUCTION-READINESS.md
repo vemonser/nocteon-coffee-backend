@@ -4,7 +4,7 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1282 tests, 0 failures, 0 errors (main @ 34031a5, 2026-12-19).
+- `./mvnw -B verify` — 1284 tests, 0 failures, 0 errors (main @ 390526a, 2026-12-19).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -78,6 +78,23 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
   `OnlinePaymentFlowIntegrationTest` covers checkout → refresh pending →
   decline → retry/new URL → renewed timeout → success webhook → refresh paid →
   retry-after-paid → duplicate webhook no-op.
+- Retry idempotency/concurrency: `retryPayment` locks the owner-scoped order row
+  and reuses a still-PENDING attempt's stored payment URL (`payments.payment_url`,
+  V31) instead of creating a duplicate attempt; V32 adds unique indexes on
+  `payments(order_id, attempt_number)` and non-null `provider_order_id`.
+  `OnlinePaymentFlowIntegrationTest` includes a real two-thread concurrent retry
+  race asserting one new attempt and one shared URL.
+- Customer order detail: `GET /api/orders/{id}` is owner-scoped (`order:read` +
+  `findByIdAndUserId`); another customer gets 404 `ORDER_NOT_FOUND`
+  (`OnlinePaymentFlowIntegrationTest`).
+- Payment e-mails: a declined retryable attempt sends `PAYMENT_FAILED` with
+  `orderUrl` and `retryUrl`; order confirmation and payment success carry
+  `orderUrl`. Links use the locale-prefixed storefront route
+  `/{en|ar}/account/orders/{id}`; `retryUrl` adds `?retry=1`. Duplicate failure
+  webhooks send no second e-mail. Mail `AFTER_COMMIT` listeners run with
+  `REQUIRES_NEW` because Spring 7 invokes them in `afterCompletion` while the
+  original EntityManager is still bound (a joined call fails with "No active
+  transaction"); integration tests mock Brevo so no real egress occurs.
 - COD refunds are manual cash records (no gateway payment exists): the refund
   row carries `gatewayReference = null` / `manual = true`; partial keeps PAID,
   full sets REFUNDED (`OrderRefundServiceTest`).
@@ -95,8 +112,11 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 - [ ] `SPRING_PROFILES_ACTIVE=prod`.
 - [ ] Migration dry-run for V26 (`scheduler_locks`), V27
       (`order_refunds.amount > 0`), V28 (`verification_codes.failed_attempts`),
-      V29 (`scheduler_locks.owner`) and V30 (`orders.payment_attempt_at`)
-      against a production copy.
+      V29 (`scheduler_locks.owner`), V30 (`orders.payment_attempt_at`),
+      V31 (`payments.payment_url`) and V32 (`payments` unique indexes on
+      `(order_id, attempt_number)` and non-null `provider_order_id`) against a
+      production copy. If existing data has duplicate attempt numbers/provider
+      order ids, reconcile them before V32 or deployment will fail.
 - [ ] Rotate every token exposed by the old `.quality` artifacts
       (`docs/SECRET-ROTATION.md`); deletion from the tip is not rotation.
 
@@ -104,6 +124,11 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 
 - [ ] Full `./mvnw -B verify` on the exact commit being released.
 - [ ] Backup the production database.
+- [ ] Brevo dashboard: create/configure the `payment-failed` template and set
+      `BREVO_TEMPLATE_PAYMENT_FAILED` in Render (`sync: false`); variables:
+      `customerName`, `orderNumber`, `orderUrl`, `retryUrl`, `amount`,
+      `currency`, `subject`. Update `order-confirmation` and `payment-success`
+      templates to render their `orderUrl` parameter.
 - [ ] Check the Render health path `/actuator/health/readiness`.
 - [ ] Confirm the app logs at INFO in prod and does not log SQL bind values.
 - [ ] Confirm the dashboard origin is in CORS and the storefront can reach
