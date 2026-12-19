@@ -4,7 +4,7 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1276 tests, 0 failures, 0 errors (main @ 1d542c4, 2026-12-19).
+- `./mvnw -B verify` — 1282 tests, 0 failures, 0 errors (main @ 34031a5, 2026-12-19).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -62,10 +62,25 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 - COD revenue: delivering a COD order sets `paymentStatus = PAID` (cash
   collected at the door); delivering an unpaid ONLINE order stays `PENDING`
   (`OrderStatusServiceTest`).
-- Payment webhook: PENDING→CONFIRMED (success) and PENDING→CANCELLED (failure)
-  write `order_status_history` rows in the same transaction with actor
-  `system:payment-webhook` (`LatePaymentCaptureIntegrationTest`,
-  `PromoCheckoutIntegrationTest`).
+- Payment webhook: PENDING→CONFIRMED (success) writes an `order_status_history`
+  row in the same transaction with actor `system:payment-webhook`
+  (`LatePaymentCaptureIntegrationTest`). A declined payment keeps the order
+  `PENDING`/`FAILED` with its stock reservation and promo redemption held so
+  the buyer can retry; the unpaid timeout (default 30m) still cancels and
+  releases everything with `system:expiry-sweep` history
+  (`PromoCheckoutIntegrationTest`, `OnlinePaymentFlowIntegrationTest`).
+- Retry payment: `POST /api/orders/{id}/payment/retry` is callable by the
+  owner (`order:read`, ownership enforced), only for ONLINE + PENDING +
+  paymentStatus PENDING/FAILED; returns a fresh payment link, resets
+  paymentStatus to PENDING and renews the timeout via
+  `orders.payment_attempt_at` (V30). COD/paid/refunded/cancelled/other-owner
+  are refused (`ORDER_NOT_PAYABLE` 409 / `ORDER_NOT_FOUND` 404).
+  `OnlinePaymentFlowIntegrationTest` covers checkout → refresh pending →
+  decline → retry/new URL → renewed timeout → success webhook → refresh paid →
+  retry-after-paid → duplicate webhook no-op.
+- COD refunds are manual cash records (no gateway payment exists): the refund
+  row carries `gatewayReference = null` / `manual = true`; partial keeps PAID,
+  full sets REFUNDED (`OrderRefundServiceTest`).
 - Secret scanning: `.gitleaks.toml` + CI job; rotation runbook in
   `docs/SECRET-ROTATION.md`.
 
@@ -79,8 +94,9 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 - [x] `git push origin main` — pushed 2026-12-19 (origin/main matches local main).
 - [ ] `SPRING_PROFILES_ACTIVE=prod`.
 - [ ] Migration dry-run for V26 (`scheduler_locks`), V27
-      (`order_refunds.amount > 0`), V28 (`verification_codes.failed_attempts`)
-      and V29 (`scheduler_locks.owner`) against a production copy.
+      (`order_refunds.amount > 0`), V28 (`verification_codes.failed_attempts`),
+      V29 (`scheduler_locks.owner`) and V30 (`orders.payment_attempt_at`)
+      against a production copy.
 - [ ] Rotate every token exposed by the old `.quality` artifacts
       (`docs/SECRET-ROTATION.md`); deletion from the tip is not rotation.
 
