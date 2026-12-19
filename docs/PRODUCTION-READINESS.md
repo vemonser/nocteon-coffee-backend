@@ -4,7 +4,7 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1270 tests, 0 failures, 0 errors (main @ 026d5a8, 2026-12-19).
+- `./mvnw -B verify` — 1276 tests, 0 failures, 0 errors (main @ 1d542c4, 2026-12-19).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -33,6 +33,11 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
   (`InvalidPromoDiscountValueException`, code `INVALID_PROMO_DISCOUNT`); staff
   cancellation releases the redemption so the code can be reused
   (`PromoCodeServiceTest`, `PromoCheckoutIntegrationTest`).
+- Guest-cart merge: `POST /api/cart/merge` (`cart:manage`) atomically adds the
+  posted lines to the logged-in cart under the cart lock (sums duplicate lines,
+  enforces `availableStock`, validates body/auth, reactivates `CONVERTED` carts;
+  `CartFirstAccessIntegrationTest`). Additive/not idempotent — callers clear
+  local storage only after a 200.
 - Payment: a blank `PAYMOB_HMAC_SECRET` refuses every webhook; prod fails
   startup without it. Amount mismatch and `pending=true` are ignored.
 - Authz: `/api/dashboard/**` requires `dashboard:read` plus the endpoint
@@ -47,8 +52,20 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
   `CloudinaryService` checks declared size before reading the upload
   (`UploadLimitConfigTest`, `CloudinaryUploadValidationTest`).
 - CSP split: JSON API `default-src 'none'`; Swagger keeps its inline policy.
-- Schedulers: every job holds a database lease (`scheduler_locks`, V26), and
-  the lease commits in its own transaction.
+- Schedulers: every job holds a database lease (`scheduler_locks`, V26) with an
+  owner token (V29); the lease commits in its own transaction and only the
+  current owner can release it (stale owner release is refused —
+  `SchedulerLockIntegrationTest`).
+- Money returns: a partial refund keeps the order `PAID` (revenue counted,
+  `retryPayment` closed); only refunds summing to the paid amount set
+  `REFUNDED` (`OrderRefundServiceTest`, `OrderAuditCoverageIntegrationTest`).
+- COD revenue: delivering a COD order sets `paymentStatus = PAID` (cash
+  collected at the door); delivering an unpaid ONLINE order stays `PENDING`
+  (`OrderStatusServiceTest`).
+- Payment webhook: PENDING→CONFIRMED (success) and PENDING→CANCELLED (failure)
+  write `order_status_history` rows in the same transaction with actor
+  `system:payment-webhook` (`LatePaymentCaptureIntegrationTest`,
+  `PromoCheckoutIntegrationTest`).
 - Secret scanning: `.gitleaks.toml` + CI job; rotation runbook in
   `docs/SECRET-ROTATION.md`.
 
@@ -61,8 +78,9 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
       `postgres/postgres` defaults are rejected by `ProdConfigGuard`).
 - [x] `git push origin main` — pushed 2026-12-19 (origin/main matches local main).
 - [ ] `SPRING_PROFILES_ACTIVE=prod`.
-- [ ] Migration dry-run for V26 (`scheduler_locks`) and V27
-      (`order_refunds.amount > 0`) against a production copy.
+- [ ] Migration dry-run for V26 (`scheduler_locks`), V27
+      (`order_refunds.amount > 0`), V28 (`verification_codes.failed_attempts`)
+      and V29 (`scheduler_locks.owner`) against a production copy.
 - [ ] Rotate every token exposed by the old `.quality` artifacts
       (`docs/SECRET-ROTATION.md`); deletion from the tip is not rotation.
 
