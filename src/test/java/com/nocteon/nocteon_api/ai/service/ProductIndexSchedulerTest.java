@@ -48,7 +48,7 @@ class ProductIndexSchedulerTest {
 
     @BeforeEach
     void lockIsFree() {
-        lenient().when(schedulerLock.tryAcquire(anyString(), any())).thenReturn(true);
+        lenient().when(schedulerLock.tryAcquire(anyString(), any())).thenReturn("lease-token");
     }
 
     @Test

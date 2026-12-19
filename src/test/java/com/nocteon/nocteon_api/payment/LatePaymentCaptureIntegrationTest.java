@@ -141,6 +141,7 @@ class LatePaymentCaptureIntegrationTest {
                     "delete from notifications where entity_type = 'order' and entity_id = ?", orderId);
             jdbcTemplate.update(
                     "delete from audit_logs where entity_type = 'Order' and entity_id = ?", orderId);
+            jdbcTemplate.update("delete from order_status_history where order_id = ?", orderId);
             jdbcTemplate.update("delete from payments where order_id = ?", orderId);
             jdbcTemplate.update("delete from orders where id = ?", orderId);
         }
@@ -156,6 +157,24 @@ class LatePaymentCaptureIntegrationTest {
     }
 
     // ─── late success on a CANCELLED order ────────────────────────────────
+
+    @Test
+    void successfulWebhookOnPendingOrderRecordsConfirmedHistory() throws Exception {
+        Order order = saveOrder(OrderStatus.PENDING, PaymentStatus.PENDING, null);
+        savePayment(order);
+
+        deliverSuccessWebhook(order.getId());
+
+        Order saved = orderRepository.findById(order.getId()).orElseThrow();
+        assertThat(saved.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+        assertThat(saved.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
+        java.util.Map<String, Object> history = jdbcTemplate.queryForMap(
+                "select from_status, to_status, changed_by from order_status_history where order_id = ?",
+                order.getId());
+        assertThat(history.get("from_status")).isEqualTo("PENDING");
+        assertThat(history.get("to_status")).isEqualTo("CONFIRMED");
+        assertThat(history.get("changed_by")).isEqualTo("system:payment-webhook");
+    }
 
     @Test
     void lateSuccessOnCancelledOrderRecordsMoneyRaisesAlertAndKeepsTheOrderTerminal() throws Exception {

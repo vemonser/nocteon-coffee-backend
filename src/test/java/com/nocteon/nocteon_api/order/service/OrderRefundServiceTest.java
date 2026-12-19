@@ -95,7 +95,39 @@ class OrderRefundServiceTest {
         // The gateway's own reference: the money really went back.
         assertThat(response.getGatewayReference()).isEqualTo("REF-1");
         assertThat(response.isManual()).isFalse();
-        // And the order is now flagged as refunded.
+        // A partial refund keeps the order PAID: revenue stays counted and
+        // retryPayment stays closed until the whole payment is returned.
+        assertThat(order.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
+    }
+
+    @Test
+    void aFullRefundClosesTheOrderAsRefunded() {
+        Order order = paidOrder();
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(paymentRepository.findFirstByOrderIdAndStatusOrderByPaidAtDesc(1L, PaymentStatus.PAID))
+                        .thenReturn(Optional.of(paidPayment()));
+        when(refundRepository.findByOrderIdOrderByCreatedAtAsc(1L)).thenReturn(List.of());
+        when(paymentService.refund(any(), any())).thenReturn("REF-FULL");
+        when(refundRepository.save(any(OrderRefund.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        orderRefundService.refund(1L, request("120.50"), "admin");
+
+        assertThat(order.getPaymentStatus()).isEqualTo(PaymentStatus.REFUNDED);
+    }
+
+    @Test
+    void partialRefundsBecomeRefundedOnlyWhenTheySumToThePaidAmount() {
+        Order order = paidOrder();
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(paymentRepository.findFirstByOrderIdAndStatusOrderByPaidAtDesc(1L, PaymentStatus.PAID))
+                        .thenReturn(Optional.of(paidPayment()));
+        when(refundRepository.findByOrderIdOrderByCreatedAtAsc(1L)).thenReturn(List.of(
+                        OrderRefund.builder().amount(new BigDecimal("50.00")).build()));
+        when(paymentService.refund(any(), any())).thenReturn("REF-2");
+        when(refundRepository.save(any(OrderRefund.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        orderRefundService.refund(1L, request("70.50"), "admin");
+
         assertThat(order.getPaymentStatus()).isEqualTo(PaymentStatus.REFUNDED);
     }
 

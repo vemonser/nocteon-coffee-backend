@@ -152,10 +152,16 @@ public class OrderRefundService {
                                 gatewayReference));
 
                 PaymentStatus paymentStatusBefore = order.getPaymentStatus();
-                order.setPaymentStatus(PaymentStatus.REFUNDED);
+                // Only a FULL refund closes the order as REFUNDED. A partial refund
+                // leaves it PAID so revenue stays counted and retryPayment stays
+                // closed; the remaining refundable amount is tracked by the refund rows.
+                PaymentStatus resultingStatus = refundedAlready.add(request.getAmount()).compareTo(paid) >= 0
+                                ? PaymentStatus.REFUNDED
+                                : PaymentStatus.PAID;
+                order.setPaymentStatus(resultingStatus);
                 orderRepository.save(order);
 
-                auditRefund(order, refund, paymentStatusBefore, gatewayReference);
+                auditRefund(order, refund, paymentStatusBefore, gatewayReference, resultingStatus);
 
                 return toResponse(refund);
         }
@@ -168,13 +174,13 @@ public class OrderRefundService {
          * never held more than the gateway's own reference.
          */
         private void auditRefund(Order order, OrderRefund refund, PaymentStatus paymentStatusBefore,
-                        String gatewayReference) {
+                        String gatewayReference, PaymentStatus resultingStatus) {
                 Map<String, Object> oldValues = new LinkedHashMap<>();
                 oldValues.put("paymentStatus",
                                 paymentStatusBefore == null ? null : paymentStatusBefore.name());
 
                 Map<String, Object> newValues = new LinkedHashMap<>();
-                newValues.put("paymentStatus", PaymentStatus.REFUNDED.name());
+                newValues.put("paymentStatus", resultingStatus.name());
                 newValues.put("amount", refund.getAmount());
                 newValues.put("gatewayReference", gatewayReference);
 

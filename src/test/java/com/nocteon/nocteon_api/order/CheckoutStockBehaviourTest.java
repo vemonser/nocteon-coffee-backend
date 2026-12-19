@@ -159,7 +159,8 @@ class CheckoutStockBehaviourTest {
                 new RestTemplate(), paymentRepository, orderRepository, variantRepository,
                 inventoryService(), eventPublisher(),
                 mock(com.nocteon.nocteon_api.audit.service.AuditLogService.class),
-                realPromoCodeService());
+                realPromoCodeService(),
+                mock(com.nocteon.nocteon_api.order.repository.OrderStatusHistoryRepository.class));
         ReflectionTestUtils.setField(realPaymentService, "hmacSecret", HMAC_SECRET);
 
         expiryService = new com.nocteon.nocteon_api.order.service.UnpaidOrderExpiryService(

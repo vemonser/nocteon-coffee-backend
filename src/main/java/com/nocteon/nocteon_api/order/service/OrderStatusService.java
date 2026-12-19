@@ -26,6 +26,8 @@ import com.nocteon.nocteon_api.order.exception.CancellationReasonRequiredExcepti
 import com.nocteon.nocteon_api.order.exception.InvalidOrderStatusTransitionException;
 import com.nocteon.nocteon_api.order.repository.OrderRepository;
 import com.nocteon.nocteon_api.order.repository.OrderStatusHistoryRepository;
+import com.nocteon.nocteon_api.payment.enums.PaymentMethod;
+import com.nocteon.nocteon_api.payment.enums.PaymentStatus;
 import com.nocteon.nocteon_api.promoCode.service.PromoCodeService;
 import com.nocteon.nocteon_api.product.enums.InventoryMovementReason;
 import com.nocteon.nocteon_api.product.repository.ProductVariantRepository;
@@ -206,6 +208,14 @@ public class OrderStatusService {
                         if (order.getDeliveredAt() == null) {
                                 order.setDeliveredAt(Instant.now());
                         }
+                        // Cash on delivery collects the money at the door: the order
+                        // becomes PAID on delivery so dashboard revenue includes it
+                        // (it stays PENDING forever otherwise — there is no webhook).
+                        if (order.getPaymentMethod() == PaymentMethod.CASH_ON_DELIVERY
+                                        && order.getPaymentStatus() != PaymentStatus.PAID
+                                        && order.getPaymentStatus() != PaymentStatus.REFUNDED) {
+                                order.setPaymentStatus(PaymentStatus.PAID);
+                        }
                 }
 
                 // The audit row joins this transaction: a status change that is
@@ -277,6 +287,8 @@ public class OrderStatusService {
         public void recordCreation(Order order, OrderStatus initialStatus, String actor) {
                 historyRepository.save(new OrderStatusHistory(order, null, initialStatus, null, actor, false));
         }
+
+
 
         /**
          * Restock the units a cancelled order had already taken off the shelf.

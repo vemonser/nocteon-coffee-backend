@@ -51,7 +51,8 @@ public class AbandonedCartScheduler {
             return;
         }
 
-        if (!schedulerLock.tryAcquire(JOB, Duration.ofMinutes(55))) {
+        String lease = schedulerLock.tryAcquire(JOB, Duration.ofMinutes(55));
+            if (lease == null) {
             log.debug("Abandoned-cart scan is running on another instance, skipping this tick");
             return;
         }
@@ -59,7 +60,7 @@ public class AbandonedCartScheduler {
             int notified = notificationService.notifyAbandonedCarts();
             log.info("Abandoned-cart pass finished, notified={}", notified);
         } finally {
-            schedulerLock.release(JOB);
+            schedulerLock.release(JOB, lease);
         }
     }
 }

@@ -31,8 +31,10 @@ import com.nocteon.nocteon_api.notifications.event.LatePaymentCapturedEvent;
 import com.nocteon.nocteon_api.notifications.event.PaymentFailedEvent;
 import com.nocteon.nocteon_api.notifications.event.PaymentSucceededEvent;
 import com.nocteon.nocteon_api.order.entity.Order;
+import com.nocteon.nocteon_api.order.entity.OrderStatusHistory;
 import com.nocteon.nocteon_api.order.enums.OrderStatus;
 import com.nocteon.nocteon_api.order.repository.OrderRepository;
+import com.nocteon.nocteon_api.order.repository.OrderStatusHistoryRepository;
 import com.nocteon.nocteon_api.payment.dto.request.PaymobCallbackRequest;
 import com.nocteon.nocteon_api.payment.dto.request.PaymobTransactionObj;
 import com.nocteon.nocteon_api.payment.entity.Payment;
@@ -74,6 +76,7 @@ public class PaymentService {
     private final ApplicationEventPublisher eventPublisher;
     private final AuditLogService auditLogService;
     private final PromoCodeService promoCodeService;
+    private final OrderStatusHistoryRepository historyRepository;
 
     @Transactional
     public String initiatePayment(Order order, String firstName,
@@ -212,6 +215,9 @@ public class PaymentService {
                 // completes a PENDING checkout.
                 if (order.getStatus() == OrderStatus.PENDING) {
                     order.setStatus(OrderStatus.CONFIRMED);
+                    historyRepository.save(new OrderStatusHistory(order, OrderStatus.PENDING,
+                            OrderStatus.CONFIRMED, "Payment succeeded via Paymob webhook",
+                            "system:payment-webhook", false));
                 }
                 order.setPaymentStatus(PaymentStatus.PAID);
                 // The units are consumed through InventoryMovementService, so
@@ -242,6 +248,9 @@ public class PaymentService {
                     && order.getStatus() == OrderStatus.PENDING) {
                 order.setStatus(OrderStatus.CANCELLED);
                 order.setPaymentStatus(PaymentStatus.FAILED);
+                historyRepository.save(new OrderStatusHistory(order, OrderStatus.PENDING,
+                        OrderStatus.CANCELLED, "Payment failed via Paymob webhook",
+                        "system:payment-webhook", false));
                 order.getItems().forEach(item -> variantRepository.releaseStock(
                         item.getProductVariant().getId(), item.getQuantity()));
                 // BR-035: this order will never be paid, so its promo stops

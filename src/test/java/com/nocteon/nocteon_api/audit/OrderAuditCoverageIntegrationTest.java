@@ -221,7 +221,8 @@ class OrderAuditCoverageIntegrationTest {
         assertThat(row.get("success")).isEqualTo(true);
         assertThat(oldValues(row)).containsEntry("paymentStatus", "PAID");
         assertThat(newValues(row))
-                .containsEntry("paymentStatus", "REFUNDED")
+                .as("a 50.00 partial refund leaves the 120.50 order PAID")
+                .containsEntry("paymentStatus", "PAID")
                 .containsEntry("gatewayReference", "REF-AUDIT-1");
         assertThat(metadata(row)).containsEntry("reason", "The bag was damaged");
 

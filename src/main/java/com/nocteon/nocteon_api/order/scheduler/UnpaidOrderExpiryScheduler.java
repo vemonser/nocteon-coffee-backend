@@ -36,7 +36,8 @@ public class UnpaidOrderExpiryScheduler {
             log.debug("Unpaid-order expiry is disabled, skipping the sweep");
             return;
         }
-        if (!schedulerLock.tryAcquire(JOB, Duration.ofMinutes(14))) {
+        String lease = schedulerLock.tryAcquire(JOB, Duration.ofMinutes(14));
+            if (lease == null) {
             log.debug("Unpaid-order expiry is running on another instance, skipping this tick");
             return;
         }
@@ -44,7 +45,7 @@ public class UnpaidOrderExpiryScheduler {
             int released = expiryService.cancelExpiredUnpaidOrders();
             log.info("Unpaid-order sweep finished, released={}", released);
         } finally {
-            schedulerLock.release(JOB);
+            schedulerLock.release(JOB, lease);
         }
     }
 }

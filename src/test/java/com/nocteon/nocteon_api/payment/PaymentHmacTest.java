@@ -29,7 +29,8 @@ class PaymentHmacTest {
                 mock(InventoryMovementService.class),
                 mock(ApplicationEventPublisher.class),
                 mock(AuditLogService.class),
-                mock(PromoCodeService.class));
+                mock(PromoCodeService.class),
+                mock(com.nocteon.nocteon_api.order.repository.OrderStatusHistoryRepository.class));
         ReflectionTestUtils.setField(service, "hmacSecret", "");
 
         Boolean valid = ReflectionTestUtils.invokeMethod(

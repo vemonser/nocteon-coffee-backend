@@ -83,7 +83,8 @@ class LatePaymentCaptureBehaviourTest {
     void setUp() {
         paymentService = new PaymentService(
                 new RestTemplate(), paymentRepository, orderRepository, variantRepository,
-                inventoryService, events::add, auditLogService, promoCodeService);
+                inventoryService, events::add, auditLogService, promoCodeService,
+                mock(com.nocteon.nocteon_api.order.repository.OrderStatusHistoryRepository.class));
         ReflectionTestUtils.setField(paymentService, "hmacSecret", HMAC_SECRET);
     }
 
@@ -154,7 +155,9 @@ class LatePaymentCaptureBehaviourTest {
         assertThat(response.getGatewayReference())
                 .as("the refund was recorded through the gateway branch")
                 .isEqualTo("REF-LATE-1");
-        assertThat(order.getPaymentStatus()).isEqualTo(PaymentStatus.REFUNDED);
+        // 250 of 750 is a partial refund: the order stays PAID (only a full
+        // return clears it to REFUNDED), keeping revenue and retryPayment honest.
+        assertThat(order.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
     }
 
     private void deliverSuccessWebhook() {

@@ -336,6 +336,13 @@ class PromoCheckoutIntegrationTest {
 
         assertThat(orderRepository.findById(firstOrder).orElseThrow().getStatus())
                 .isEqualTo(OrderStatus.CANCELLED);
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from order_status_history where order_id = ? "
+                        + "and from_status = 'PENDING' and to_status = 'CANCELLED' "
+                        + "and changed_by = 'system:payment-webhook'",
+                Integer.class, firstOrder))
+                .as("the webhook status change writes its history row")
+                .isEqualTo(1);
         assertThat(activeRedemptionRows(firstOrder))
                 .as("the failed payment releases the redemption")
                 .isZero();

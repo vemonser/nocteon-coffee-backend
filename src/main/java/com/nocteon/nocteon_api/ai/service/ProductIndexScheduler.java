@@ -57,7 +57,8 @@ public class ProductIndexScheduler {
                 return;
             }
 
-            if (!schedulerLock.tryAcquire(JOB, Duration.ofHours(1))) {
+            String lease = schedulerLock.tryAcquire(JOB, Duration.ofHours(1));
+            if (lease == null) {
                 log.debug("Nightly AI reindex is running on another instance, skipping this tick");
                 return;
             }
@@ -66,7 +67,7 @@ public class ProductIndexScheduler {
                 log.info("Nightly AI reindex: indexed={}, skipped={}, took={}ms",
                         result.getIndexed(), result.getSkipped(), result.getDurationMs());
             } finally {
-                schedulerLock.release(JOB);
+                schedulerLock.release(JOB, lease);
             }
         } catch (Exception e) {
             log.warn("Nightly AI reindex failed: {}", e.getMessage());

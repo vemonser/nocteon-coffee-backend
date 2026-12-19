@@ -64,7 +64,7 @@ class AbandonedCartSchedulerTest {
     void detectAndNotifyRunsWhenMailSchedulingIsEnabled() {
         when(mailProperties.isSchedulingEnabled()).thenReturn(true);
         when(schedulerLock.tryAcquire(org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+                org.mockito.ArgumentMatchers.any())).thenReturn("lease-token");
 
         scheduler.detectAndNotify();
 

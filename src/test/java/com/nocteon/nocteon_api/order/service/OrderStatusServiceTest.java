@@ -215,6 +215,40 @@ class OrderStatusServiceTest {
     }
 
     @Test
+    void aDeliveredCodOrderBecomesPaidSoRevenueCountsIt() {
+        Order order = Order.builder()
+                .id(1L)
+                .status(OrderStatus.SHIPPED)
+                .paymentMethod(com.nocteon.nocteon_api.payment.enums.PaymentMethod.CASH_ON_DELIVERY)
+                .paymentStatus(com.nocteon.nocteon_api.payment.enums.PaymentStatus.PENDING)
+                .build();
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        orderStatusService.updateStatus(1L, request(OrderStatus.DELIVERED), "admin");
+
+        assertThat(order.getPaymentStatus())
+                .isEqualTo(com.nocteon.nocteon_api.payment.enums.PaymentStatus.PAID);
+    }
+
+    @Test
+    void deliveringAnUnpaidOnlineOrderDoesNotMarkItPaid() {
+        Order order = Order.builder()
+                .id(1L)
+                .status(OrderStatus.SHIPPED)
+                .paymentMethod(com.nocteon.nocteon_api.payment.enums.PaymentMethod.ONLINE)
+                .paymentStatus(com.nocteon.nocteon_api.payment.enums.PaymentStatus.PENDING)
+                .build();
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        orderStatusService.updateStatus(1L, request(OrderStatus.DELIVERED), "admin");
+
+        assertThat(order.getPaymentStatus())
+                .isEqualTo(com.nocteon.nocteon_api.payment.enums.PaymentStatus.PENDING);
+    }
+
+    @Test
     void publishesOrderShippedEventOnlyWhenTransitioningToShipped() {
         Order order = Order.builder().id(1L).status(OrderStatus.PROCESSING).build();
         when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));

@@ -55,14 +55,15 @@ public class AuditLogRetentionScheduler {
             return;
         }
 
-        if (!schedulerLock.tryAcquire(JOB, Duration.ofHours(1))) {
+        String lease = schedulerLock.tryAcquire(JOB, Duration.ofHours(1));
+            if (lease == null) {
             log.debug("Audit log retention is running on another instance, skipping this tick");
             return;
         }
         try {
             retentionService.runRetention();
         } finally {
-            schedulerLock.release(JOB);
+            schedulerLock.release(JOB, lease);
         }
     }
 }

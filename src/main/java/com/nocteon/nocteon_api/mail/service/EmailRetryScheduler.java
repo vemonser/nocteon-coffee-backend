@@ -48,14 +48,15 @@ public class EmailRetryScheduler {
             return;
         }
 
-        if (!schedulerLock.tryAcquire(JOB, Duration.ofSeconds(55))) {
+        String lease = schedulerLock.tryAcquire(JOB, Duration.ofSeconds(55));
+            if (lease == null) {
             log.debug("Email retry is running on another instance, skipping this tick");
             return;
         }
         try {
             emailService.retryPendingEmails();
         } finally {
-            schedulerLock.release(JOB);
+            schedulerLock.release(JOB, lease);
         }
     }
 }

@@ -26,7 +26,8 @@ public class NotificationRetentionScheduler {
     @Scheduled(cron = "0 0 3 * * *")
     @Transactional
     public void cleanup() {
-        if (!schedulerLock.tryAcquire(JOB, Duration.ofHours(1))) {
+        String lease = schedulerLock.tryAcquire(JOB, Duration.ofHours(1));
+            if (lease == null) {
             log.debug("Notification retention is running on another instance, skipping this tick");
             return;
         }
@@ -36,7 +37,7 @@ public class NotificationRetentionScheduler {
             int allDeleted = notificationRepository.deleteAllOlderThan(now.minus(90, ChronoUnit.DAYS));
             log.info("Notification retention cleanup: read>30d={}, all>90d={}", readDeleted, allDeleted);
         } finally {
-            schedulerLock.release(JOB);
+            schedulerLock.release(JOB, lease);
         }
     }
 }

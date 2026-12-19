@@ -34,11 +34,40 @@ class SchedulerLockIntegrationTest {
     void onlyOneHolderAtATimeAndReleaseFreesIt() {
         String name = "test-" + UUID.randomUUID();
         try {
-            assertThat(lock.tryAcquire(name, Duration.ofMinutes(1))).isTrue();
-            assertThat(lock.tryAcquire(name, Duration.ofMinutes(1))).isFalse();
+            String first = lock.tryAcquire(name, Duration.ofMinutes(1));
+            assertThat(first).isNotNull();
+            assertThat(lock.tryAcquire(name, Duration.ofMinutes(1))).isNull();
 
-            lock.release(name);
-            assertThat(lock.tryAcquire(name, Duration.ofMinutes(1))).isTrue();
+            assertThat(lock.release(name, first)).isTrue();
+            assertThat(lock.tryAcquire(name, Duration.ofMinutes(1))).isNotNull();
+        } finally {
+            jdbcTemplate.update("delete from scheduler_locks where name = ?", name);
+        }
+    }
+
+    @Test
+    void aStaleOwnerCannotReleaseTheNewHoldersLease() {
+        String name = "test-owner-" + UUID.randomUUID();
+        try {
+            String oldOwner = lock.tryAcquire(name, Duration.ofMinutes(1));
+            assertThat(oldOwner).isNotNull();
+
+            // Simulate the old holder stalling until its lease expires and another
+            // instance legitimately taking the lock.
+            jdbcTemplate.update(
+                    "update scheduler_locks set locked_until = now() - interval '1 minute' where name = ?", name);
+            String newOwner = lock.tryAcquire(name, Duration.ofMinutes(1));
+            assertThat(newOwner).isNotNull().isNotEqualTo(oldOwner);
+
+            assertThat(lock.release(name, oldOwner))
+                    .as("the expired previous holder must not clear the new lease")
+                    .isFalse();
+            assertThat(lock.tryAcquire(name, Duration.ofMinutes(1)))
+                    .as("the new holder still owns the lease")
+                    .isNull();
+
+            assertThat(lock.release(name, newOwner)).isTrue();
+            assertThat(lock.tryAcquire(name, Duration.ofMinutes(1))).isNotNull();
         } finally {
             jdbcTemplate.update("delete from scheduler_locks where name = ?", name);
         }

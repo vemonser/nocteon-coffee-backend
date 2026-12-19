@@ -48,7 +48,7 @@ class EmailRetrySchedulerTest {
     void anEnabledWorkerDrainsTheQueue() {
         when(mailProperties.isRetryEnabled()).thenReturn(true);
         when(schedulerLock.tryAcquire(org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+                org.mockito.ArgumentMatchers.any())).thenReturn("lease-token");
 
         scheduler.run();
 
