@@ -1,10 +1,10 @@
 # Production readiness — v1
 
-Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
+Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1256 tests, 0 failures, 0 errors (main @ aab339a, 2026-12-19).
+- `./mvnw -B verify` — 1264 tests, 0 failures, 0 errors (main @ ac40675, 2026-12-19).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -23,7 +23,16 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 - Stock invariants: inventory `UPDATE ... RETURNING` (no before/after race),
   cancellation releases only the order's remaining reservation, returns only
   on DELIVERED orders and never after cancellation.
-- Checkout: the cart row is locked, so one cart creates one order.
+- Checkout: the cart row is locked, so one cart creates one order. Cart first
+  access uses an `ON CONFLICT (user_id)` insert, mutations lock the cart row,
+  and stock checks use `availableStock` (stock minus reserved) on add/update;
+  a converted cart reactivates on a new item (`CartFirstAccessIntegrationTest`).
+  Real-DB last-unit COD race: one order, loser gets `InsufficientStockException`,
+  stock/reserved end at 0 (`CheckoutLastUnitRaceIntegrationTest`).
+- Promo codes: PERCENTAGE bounded 0–100, FIXED_AMOUNT > 0
+  (`InvalidPromoDiscountValueException`, code `INVALID_PROMO_DISCOUNT`); staff
+  cancellation releases the redemption so the code can be reused
+  (`PromoCodeServiceTest`, `PromoCheckoutIntegrationTest`).
 - Payment: a blank `PAYMOB_HMAC_SECRET` refuses every webhook; prod fails
   startup without it. Amount mismatch and `pending=true` are ignored.
 - Authz: `/api/dashboard/**` requires `dashboard:read` plus the endpoint
@@ -50,7 +59,7 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 - [ ] `CORS_ALLOWED_ORIGINS` names the real storefront/dashboard origins.
 - [ ] `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` set (the local
       `postgres/postgres` defaults are rejected by `ProdConfigGuard`).
-- [x] `git push origin main` — pushed 2026-12-19 (origin/main @ 95119f9).
+- [x] `git push origin main` — pushed 2026-12-19 (origin/main matches local main).
 - [ ] `SPRING_PROFILES_ACTIVE=prod`.
 - [ ] Migration dry-run for V26 (`scheduler_locks`) and V27
       (`order_refunds.amount > 0`) against a production copy.
@@ -83,7 +92,5 @@ Reported by the adversarial, security and business-logic reviews:
 - Partial refund marks the order `REFUNDED`, understating revenue and
   re-opening `retryPayment`.
 - COD revenue is never counted (`payment_status` stays PENDING).
-- Promo redemption is not released on staff cancellation; percentage promos
-  have no 0–100 bound.
 - Webhook status changes do not write `order_status_history`.
 - `SchedulerLock.release` is not owner-scoped.
