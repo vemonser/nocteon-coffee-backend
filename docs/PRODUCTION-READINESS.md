@@ -4,7 +4,7 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1248 tests, 0 failures, 0 errors (main @ 210f386, 2026-12-19).
+- `./mvnw -B verify` — 1251 tests, 0 failures, 0 errors (main @ 8eea8ac, 2026-12-19).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -29,6 +29,9 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 - Authz: `/api/dashboard/**` requires `dashboard:read` plus the endpoint
   authority; the invoice exception is ownership-scoped; actuator and docs
   require `audit:read`; `/v3/api-docs.yaml` is covered.
+- API errors: stable machine-readable `code` on error responses; `INSUFFICIENT_STOCK`
+  carries `details.availableQuantity`, `VARIANT_NOT_FOUND` for missing/inactive
+  variants; product variants expose `availableStock` and `lowStock`.
 - Uploads: size cap + magic-byte allowlist in `CloudinaryService`. Multipart
   now allows a single video up to 100 MB (`max-file-size: 100MB`,
   `max-request-size: 110MB` for overhead) while images stay capped at 5 MB;
