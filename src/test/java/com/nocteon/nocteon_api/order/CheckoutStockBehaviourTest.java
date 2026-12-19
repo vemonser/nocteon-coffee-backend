@@ -175,7 +175,8 @@ class CheckoutStockBehaviourTest {
                         // asks it what the order consumed (nothing — an unpaid order
                         // only reserved), so a cancellation restocks nothing and the
                         // reservation is released as before.
-                        inventoryService()),
+                        inventoryService(),
+                        realPromoCodeService()),
                 variantRepository, paymentRepository, realPromoCodeService());
 
         // Shared scaffolding: a cheap cart well below the free-shipping line.

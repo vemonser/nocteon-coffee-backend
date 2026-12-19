@@ -53,8 +53,10 @@ import com.nocteon.nocteon_api.cart.repository.CartRepository;
 import com.nocteon.nocteon_api.category.entity.Category;
 import com.nocteon.nocteon_api.category.repository.CategoryRepository;
 import com.nocteon.nocteon_api.order.entity.Order;
+import com.nocteon.nocteon_api.order.dto.request.UpdateOrderStatusRequest;
 import com.nocteon.nocteon_api.order.enums.OrderStatus;
 import com.nocteon.nocteon_api.order.repository.OrderRepository;
+import com.nocteon.nocteon_api.order.service.OrderStatusService;
 import com.nocteon.nocteon_api.order.service.UnpaidOrderExpiryService;
 import com.nocteon.nocteon_api.payment.entity.Payment;
 import com.nocteon.nocteon_api.payment.enums.PaymentMethod;
@@ -117,6 +119,8 @@ class PromoCheckoutIntegrationTest {
     private PromoCodeRepository promoCodeRepository;
     @Autowired
     private UnpaidOrderExpiryService expiryService;
+    @Autowired
+    private OrderStatusService orderStatusService;
 
     /**
      * A spy, not a full mock: only the OUTBOUND gateway entry point is stubbed.
@@ -339,6 +343,31 @@ class PromoCheckoutIntegrationTest {
         // The same customer tries again: the released row must not block the cap.
         addToCart(customerA);
         long retryOrder = createOrder(customerA, PaymentMethod.ONLINE, promo.getCode(), 201);
+        assertThat(activeRedemptionRows(retryOrder)).isEqualTo(1);
+    }
+
+    @Test
+    void staffCancellationReleasesTheRedemptionAndAllowsAnotherOrder() throws Exception {
+        PromoCode promo = savePromo("CANCEL-" + suffix, 10, 1, 1, null,
+                Instant.now().minusSeconds(3600), Instant.now().plusSeconds(3600));
+
+        cartFor(customerC);
+        long orderId = createOrder(customerC, PaymentMethod.CASH_ON_DELIVERY, promo.getCode(), 201);
+        assertThat(redemptionRows(orderId)).isEqualTo(1);
+
+        UpdateOrderStatusRequest cancel = new UpdateOrderStatusRequest();
+        cancel.setStatus(OrderStatus.CANCELLED);
+        cancel.setReason("Customer asked to cancel");
+        orderStatusService.updateStatusForAdmin(orderId, cancel, "staff@example.test");
+
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.CANCELLED);
+        assertThat(activeRedemptionRows(orderId))
+                .as("a cancelled order releases its promo redemption")
+                .isZero();
+
+        addToCart(customerC);
+        long retryOrder = createOrder(customerC, PaymentMethod.CASH_ON_DELIVERY, promo.getCode(), 201);
         assertThat(activeRedemptionRows(retryOrder)).isEqualTo(1);
     }
 

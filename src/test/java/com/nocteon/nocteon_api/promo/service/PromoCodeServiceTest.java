@@ -8,6 +8,7 @@ import com.nocteon.nocteon_api.promoCode.dto.request.PromoCodeRequest;
 import com.nocteon.nocteon_api.promoCode.entity.PromoCode;
 import com.nocteon.nocteon_api.promoCode.enums.PromoCodeDiscountType;
 import com.nocteon.nocteon_api.promoCode.enums.PromoScopeType;
+import com.nocteon.nocteon_api.promoCode.exceptions.InvalidPromoDiscountValueException;
 import com.nocteon.nocteon_api.promoCode.exceptions.PromoCodeAlreadyExistsException;
 import com.nocteon.nocteon_api.promoCode.exceptions.PromoCodeAlreadyUsedException;
 import com.nocteon.nocteon_api.promoCode.exceptions.PromoCodeCategoryRequiredException;
@@ -52,6 +53,8 @@ class PromoCodeServiceTest {
     @Mock private PromoCodeRedemptionRepository redemptionRepository;
     @Mock private com.nocteon.nocteon_api.category.repository.CategoryRepository categoryRepository;
     @Mock private com.nocteon.nocteon_api.cart.repository.CartRepository cartRepository;
+    @Mock private com.nocteon.nocteon_api.audit.service.DomainAuditRecorder domainAudit;
+    @Mock private com.nocteon.nocteon_api.common.service.TrashRules trashRules;
 
     @InjectMocks
     private PromoCodeService promoCodeService;
@@ -435,6 +438,81 @@ class PromoCodeServiceTest {
 
             assertThatThrownBy(() -> promoCodeService.create(request))
                     .isInstanceOf(PromoCodeAlreadyExistsException.class);
+        }
+    }
+
+    @Nested
+    class DiscountBounds {
+
+        private PromoCodeRequest request(PromoCodeDiscountType type, BigDecimal value) {
+            var request = new PromoCodeRequest();
+            request.setCode("BOUNDS-" + type.name());
+            request.setDiscountType(type);
+            request.setDiscountValue(value);
+            request.setScopeType(PromoScopeType.GLOBAL);
+            request.setValidFrom(Instant.now());
+            request.setValidUntil(Instant.now().plus(1, ChronoUnit.DAYS));
+            return request;
+        }
+
+        @Test
+        void percentageOver100IsRejected() {
+            assertThatThrownBy(() -> promoCodeService.create(
+                    request(PromoCodeDiscountType.PERCENTAGE, new BigDecimal("100.01"))))
+                    .isInstanceOf(InvalidPromoDiscountValueException.class);
+        }
+
+        @Test
+        void negativePercentageIsRejected() {
+            assertThatThrownBy(() -> promoCodeService.create(
+                    request(PromoCodeDiscountType.PERCENTAGE, new BigDecimal("-1"))))
+                    .isInstanceOf(InvalidPromoDiscountValueException.class);
+        }
+
+        @Test
+        void fixedAmountMustBeGreaterThanZero() {
+            assertThatThrownBy(() -> promoCodeService.create(
+                    request(PromoCodeDiscountType.FIXED_AMOUNT, BigDecimal.ZERO)))
+                    .isInstanceOf(InvalidPromoDiscountValueException.class);
+            assertThatThrownBy(() -> promoCodeService.create(
+                    request(PromoCodeDiscountType.FIXED_AMOUNT, new BigDecimal("-5"))))
+                    .isInstanceOf(InvalidPromoDiscountValueException.class);
+        }
+
+        @Test
+        void updateRejectsInvalidBoundsToo() {
+            assertThatThrownBy(() -> promoCodeService.update(1L,
+                    request(PromoCodeDiscountType.PERCENTAGE, new BigDecimal("150"))))
+                    .isInstanceOf(InvalidPromoDiscountValueException.class);
+        }
+
+        @Test
+        void percentageAtBothBoundsIsAccepted() {
+            org.mockito.Mockito.when(promoCodeRepository.save(org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(invocation -> invocation.getArgument(0));
+            org.mockito.Mockito.when(promoCodeRepository.existsByCodeIgnoreCase(org.mockito.ArgumentMatchers.anyString()))
+                    .thenReturn(false);
+
+            assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> promoCodeService.create(
+                    request(PromoCodeDiscountType.PERCENTAGE, BigDecimal.ZERO))))
+                    .as("0% is inside the 0-100 bound")
+                    .isNull();
+            assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> promoCodeService.create(
+                    request(PromoCodeDiscountType.PERCENTAGE, BigDecimal.valueOf(100)))))
+                    .as("100% is inside the 0-100 bound")
+                    .isNull();
+        }
+
+        @Test
+        void positiveFixedAmountIsAccepted() {
+            org.mockito.Mockito.when(promoCodeRepository.save(org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(invocation -> invocation.getArgument(0));
+            org.mockito.Mockito.when(promoCodeRepository.existsByCodeIgnoreCase(org.mockito.ArgumentMatchers.anyString()))
+                    .thenReturn(false);
+
+            assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> promoCodeService.create(
+                    request(PromoCodeDiscountType.FIXED_AMOUNT, new BigDecimal("50")))))
+                    .isNull();
         }
     }
 }

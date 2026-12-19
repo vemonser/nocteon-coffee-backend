@@ -26,6 +26,7 @@ import com.nocteon.nocteon_api.order.exception.CancellationReasonRequiredExcepti
 import com.nocteon.nocteon_api.order.exception.InvalidOrderStatusTransitionException;
 import com.nocteon.nocteon_api.order.repository.OrderRepository;
 import com.nocteon.nocteon_api.order.repository.OrderStatusHistoryRepository;
+import com.nocteon.nocteon_api.promoCode.service.PromoCodeService;
 import com.nocteon.nocteon_api.product.enums.InventoryMovementReason;
 import com.nocteon.nocteon_api.product.repository.ProductVariantRepository;
 import com.nocteon.nocteon_api.product.service.InventoryMovementService;
@@ -67,6 +68,7 @@ public class OrderStatusService {
         private final ApplicationEventPublisher eventPublisher;
         private final AuditLogService auditLogService;
         private final InventoryMovementService inventoryMovementService;
+        private final PromoCodeService promoCodeService;
 
         /**
          * The transitions the order may make.
@@ -189,6 +191,10 @@ public class OrderStatusService {
                         Map<Long, Integer> consumed = inventoryMovementService.consumedByOrder(order.getId());
                         restockedUnits = restockConsumedStock(consumed, order, request.getReason(), actor);
                         releaseStock(order, consumed);
+                        // A cancelled order no longer uses its promo: release the
+                        // redemption in the same transaction so same user/total caps
+                        // do not keep counting an order that never happened.
+                        promoCodeService.releaseRedemption(order.getId());
                 } else if (newStatus == OrderStatus.SHIPPED) {
                         if (order.getShippedAt() == null) {
                                 order.setShippedAt(Instant.now());

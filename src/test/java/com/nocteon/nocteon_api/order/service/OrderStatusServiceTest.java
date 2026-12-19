@@ -49,6 +49,9 @@ class OrderStatusServiceTest {
     @org.mockito.Mock
     private com.nocteon.nocteon_api.audit.service.AuditLogService auditLogService;
 
+    @Mock
+    private com.nocteon.nocteon_api.promoCode.service.PromoCodeService promoCodeService;
+
     @InjectMocks
     private OrderStatusService orderStatusService;
 

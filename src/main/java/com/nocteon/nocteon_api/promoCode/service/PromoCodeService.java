@@ -45,6 +45,7 @@ import com.nocteon.nocteon_api.promoCode.exceptions.PromoCodeCategoryRequiredExc
 import com.nocteon.nocteon_api.promoCode.exceptions.PromoCodeExhaustedException;
 import com.nocteon.nocteon_api.promoCode.exceptions.PromoCodeExpiredException;
 import com.nocteon.nocteon_api.promoCode.exceptions.PromoCodeInactiveException;
+import com.nocteon.nocteon_api.promoCode.exceptions.InvalidPromoDiscountValueException;
 import com.nocteon.nocteon_api.promoCode.exceptions.PromoCodeMinOrderNotMetException;
 import com.nocteon.nocteon_api.promoCode.exceptions.PromoCodeNotApplicableException;
 import com.nocteon.nocteon_api.promoCode.exceptions.PromoCodeNotFoundException;
@@ -102,6 +103,7 @@ public class PromoCodeService {
 
     @Transactional
     public PromoCodeResponse create(PromoCodeRequest request) {
+        validateDiscountValue(request);
         if (promoCodeRepository.existsByCodeIgnoreCase(request.getCode())) {
             throw new PromoCodeAlreadyExistsException();
         }
@@ -134,6 +136,7 @@ public class PromoCodeService {
 
     @Transactional
     public PromoCodeResponse update(Long id, PromoCodeRequest request) {
+        validateDiscountValue(request);
         PromoCode promoCode = promoCodeRepository.findById(id)
                 .orElseThrow(PromoCodeNotFoundException::new);
 
@@ -261,6 +264,37 @@ public class PromoCodeService {
         promoCode.setDeletedAt(null);
         promoCodeRepository.save(promoCode);
         log.info("PromoCode restored: {}", promoCode.getCode());
+    }
+
+    /**
+     * Bounds the discount value by its type before any row is touched:
+     * PERCENTAGE is a fraction of the eligible amount (0–100 inclusive);
+     * FIXED_AMOUNT must be a positive amount; FREE_SHIPPING ignores the value
+     * but must not carry a negative one.
+     */
+    private void validateDiscountValue(PromoCodeRequest request) {
+        if (request.getDiscountType() == null) {
+            return;
+        }
+        BigDecimal value = request.getDiscountValue();
+        switch (request.getDiscountType()) {
+            case PERCENTAGE -> {
+                if (value == null || value.compareTo(BigDecimal.ZERO) < 0
+                        || value.compareTo(BigDecimal.valueOf(100)) > 0) {
+                    throw new InvalidPromoDiscountValueException();
+                }
+            }
+            case FIXED_AMOUNT -> {
+                if (value == null || value.compareTo(BigDecimal.ZERO) <= 0) {
+                    throw new InvalidPromoDiscountValueException();
+                }
+            }
+            case FREE_SHIPPING -> {
+                if (value != null && value.compareTo(BigDecimal.ZERO) < 0) {
+                    throw new InvalidPromoDiscountValueException();
+                }
+            }
+        }
     }
 
     private List<Category> resolveCategories(PromoCodeRequest request) {
