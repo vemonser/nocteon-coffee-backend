@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -26,6 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -304,13 +306,13 @@ class OnlinePaymentFlowIntegrationTest {
         assertThat(paymentRepository.findById(attempt1.getId()).orElseThrow().getStatus())
                 .isEqualTo(PaymentStatus.FAILED);
         assertThat(stockAndReserved()).containsExactly(2, 1);
+        assertThat(awaitEmailStatus(orderId, EmailType.PAYMENT_FAILED)).isEqualTo("SENT");
         assertThat(jdbcTemplate.queryForObject(
                 "select count(*) from email_log where related_entity_type = 'ORDER' "
                         + "and related_entity_id = ? and email_type = 'PAYMENT_FAILED'",
                 Integer.class, orderId))
                 .as("the declined payment sends the customer a retry email")
                 .isEqualTo(1);
-        assertThat(emailStatus(orderId, EmailType.PAYMENT_FAILED)).isEqualTo("SENT");
         verify(brevoClient).sendTransactionalEmail(
                 eq(customer.getEmail()),
                 eq(EmailType.PAYMENT_FAILED),
@@ -393,13 +395,13 @@ class OnlinePaymentFlowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.data.paymentStatus").value("PAID"));
+        assertThat(awaitEmailStatus(orderId, EmailType.PAYMENT_SUCCESS)).isEqualTo("SENT");
         assertThat(jdbcTemplate.queryForObject(
                 "select count(*) from email_log where related_entity_type = 'ORDER' "
                         + "and related_entity_id = ? and email_type = 'PAYMENT_SUCCESS'",
                 Integer.class, orderId))
                 .as("the successful payment sends the customer a receipt email")
                 .isEqualTo(1);
-        assertThat(emailStatus(orderId, EmailType.PAYMENT_SUCCESS)).isEqualTo("SENT");
         verify(brevoClient).sendTransactionalEmail(
                 eq(customer.getEmail()),
                 eq(EmailType.PAYMENT_SUCCESS),
@@ -428,6 +430,7 @@ class OnlinePaymentFlowIntegrationTest {
         long orderId = createOnlineOrder();
         Payment attempt1 = latestPayment(orderId);
         deliverWebhook(attempt1, amountCents(orderId), false);
+        awaitEmailStatus(orderId, EmailType.PAYMENT_FAILED);
 
         assertThat(orderStatus(orderId)).isEqualTo(OrderStatus.PENDING);
         assertThat(orderPaymentStatus(orderId)).isEqualTo(PaymentStatus.FAILED);
@@ -459,33 +462,69 @@ class OnlinePaymentFlowIntegrationTest {
         long orderId = createOnlineOrder();
         Payment attempt1 = latestPayment(orderId);
         deliverWebhook(attempt1, amountCents(orderId), false);
+        awaitEmailStatus(orderId, EmailType.PAYMENT_FAILED);
+
+        AtomicInteger initiateCalls = new AtomicInteger();
+        CountDownLatch firstInsideInitiate = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch secondEnteredInitiate = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            int call = initiateCalls.incrementAndGet();
+            if (call > 1) {
+                // Without serialization the loser reaches Paymob and starts a duplicate attempt.
+                secondEnteredInitiate.countDown();
+                return "https://pay.test/duplicate/" + call;
+            }
+            Order order = invocation.getArgument(0);
+            int attempt = Math.toIntExact(paymentRepository.countByOrderId(order.getId())) + 1;
+            long providerOrderId = 900_000L + order.getId() * 10 + attempt;
+            String url = "https://pay.test/checkout/" + order.getId() + "/" + attempt;
+            paymentRepository.save(Payment.builder()
+                    .order(order)
+                    .attemptNumber(attempt)
+                    .amount(order.getTotalAmount())
+                    .currency("EGP")
+                    .status(PaymentStatus.PENDING)
+                    .providerOrderId(String.valueOf(providerOrderId))
+                    .paymentUrl(url)
+                    .build());
+            firstInsideInitiate.countDown();
+            assertThat(releaseFirst.await(10, TimeUnit.SECONDS)).isTrue();
+            return url;
+        }).when(paymentService).initiatePayment(
+                any(Order.class), anyString(), anyString(), anyString(), anyString());
 
         UserPrincipal principal = UserPrincipal.create(customer);
         ExecutorService pool = Executors.newFixedThreadPool(2);
-        CountDownLatch ready = new CountDownLatch(2);
-        CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch secondStarted = new CountDownLatch(1);
         try {
-            Callable<OrderPaymentResponse> retry = () -> {
-                ready.countDown();
-                start.await();
+            Future<OrderPaymentResponse> first = pool.submit(() -> orderService.retryPayment(orderId, principal));
+            assertThat(firstInsideInitiate.await(10, TimeUnit.SECONDS))
+                    .as("first retry reached payment initiation while holding the order lock")
+                    .isTrue();
+            Future<OrderPaymentResponse> second = pool.submit(() -> {
+                secondStarted.countDown();
                 return orderService.retryPayment(orderId, principal);
-            };
-            Future<OrderPaymentResponse> first = pool.submit(retry);
-            Future<OrderPaymentResponse> second = pool.submit(retry);
-            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
-            start.countDown();
+            });
+            assertThat(secondStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(secondEnteredInitiate.await(750, TimeUnit.MILLISECONDS))
+                    .as("the second retry waits for the order row lock instead of calling Paymob")
+                    .isFalse();
+            releaseFirst.countDown();
 
             OrderPaymentResponse firstResult = first.get(30, TimeUnit.SECONDS);
             OrderPaymentResponse secondResult = second.get(30, TimeUnit.SECONDS);
             String expectedUrl = "https://pay.test/checkout/" + orderId + "/2";
             assertThat(firstResult.getPaymentUrl()).isEqualTo(expectedUrl);
             assertThat(secondResult.getPaymentUrl()).isEqualTo(expectedUrl);
+            assertThat(initiateCalls).hasValue(1);
 
             List<Payment> payments = paymentRepository.findByOrderIdOrderByAttemptNumberAsc(orderId);
             assertThat(payments).hasSize(2);
             assertThat(payments.get(1).getAttemptNumber()).isEqualTo(2);
             assertThat(payments.get(1).getStatus()).isEqualTo(PaymentStatus.PENDING);
         } finally {
+            releaseFirst.countDown();
             pool.shutdownNow();
         }
     }
@@ -502,6 +541,7 @@ class OnlinePaymentFlowIntegrationTest {
         Long orderId = jdbcTemplate.queryForObject(
                 "select id from orders where user_id = ? order by id desc limit 1",
                 Long.class, customer.getId());
+        awaitEmailStatus(orderId, EmailType.ORDER_CONFIRMATION);
 
         mockMvc.perform(post("/api/orders/{id}/payment/retry", orderId)
                         .with(user(UserPrincipal.create(customer))))
@@ -545,7 +585,9 @@ class OnlinePaymentFlowIntegrationTest {
                 .andExpect(jsonPath("$.data.paymentUrl").value(org.hamcrest.Matchers.startsWith("https://pay.test/")))
                 .andReturn();
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-        return body.path("data").path("orderId").asLong();
+        long orderId = body.path("data").path("orderId").asLong();
+        awaitEmailStatus(orderId, EmailType.ORDER_CONFIRMATION);
+        return orderId;
     }
 
     private Payment latestPayment(long orderId) {
@@ -566,6 +608,24 @@ class OnlinePaymentFlowIntegrationTest {
         return jdbcTemplate.queryForObject(
                 "select stock_quantity, reserved_quantity from product_variants where id = ?",
                 (rs, rowNum) -> List.of(rs.getInt(1), rs.getInt(2)), variant.getId());
+    }
+
+    private String awaitEmailStatus(long orderId, EmailType type) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            List<String> statuses = jdbcTemplate.queryForList(
+                    "select status from email_log where related_entity_type = 'ORDER' "
+                            + "and related_entity_id = ? and email_type = ?",
+                    String.class, orderId, type.name());
+            if (!statuses.isEmpty()) {
+                String status = statuses.get(0);
+                if (!"PENDING".equals(status)) {
+                    return status;
+                }
+            }
+            Thread.sleep(25);
+        }
+        return emailStatus(orderId, type);
     }
 
     private String emailStatus(long orderId, EmailType type) {

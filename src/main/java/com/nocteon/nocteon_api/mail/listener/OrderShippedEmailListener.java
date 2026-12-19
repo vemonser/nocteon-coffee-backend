@@ -1,6 +1,7 @@
 package com.nocteon.nocteon_api.mail.listener;
 
 import org.springframework.stereotype.Component;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
@@ -23,6 +24,7 @@ public class OrderShippedEmailListener {
     private final TransactionalEmailService transactionalEmailService;
     private final OrderRepository orderRepository;
 
+    @Async("emailTaskExecutor")
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderShipped(OrderShippedEvent event) {

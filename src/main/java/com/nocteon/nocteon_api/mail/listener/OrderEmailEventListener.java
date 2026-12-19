@@ -1,6 +1,7 @@
 package com.nocteon.nocteon_api.mail.listener;
 
 import org.springframework.stereotype.Component;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
@@ -25,6 +26,7 @@ public class OrderEmailEventListener {
         private final TransactionalEmailService  emailService;
         private final OrderRepository orderRepository;
 
+        @Async("emailTaskExecutor")
         @Transactional(propagation = Propagation.REQUIRES_NEW)
         @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
         public void onOrderPlaced(OrderPlacedEvent event) {
@@ -39,6 +41,7 @@ public class OrderEmailEventListener {
                                 event.orderId());
         }
 
+        @Async("emailTaskExecutor")
         @Transactional(propagation = Propagation.REQUIRES_NEW)
         @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
         public void onPaymentSucceeded(PaymentSucceededEvent event) {
@@ -53,6 +56,7 @@ public class OrderEmailEventListener {
                                 event.orderId());
         }
 
+        @Async("emailTaskExecutor")
         @Transactional(propagation = Propagation.REQUIRES_NEW)
         @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
         public void onPaymentFailed(PaymentFailedEvent event) {

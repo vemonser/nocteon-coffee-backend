@@ -26,6 +26,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     Optional<Payment> findFirstByOrderIdAndStatusOrderByPaidAtDesc(Long orderId, PaymentStatus status);
 
+    /** The newest failed attempt — what a PAYMENT_FAILED e-mail describes. */
+    Optional<Payment> findFirstByOrderIdAndStatusOrderByAttemptNumberDesc(Long orderId, PaymentStatus status);
+
     /**
      * The LAST payment attempt of an order.
      *

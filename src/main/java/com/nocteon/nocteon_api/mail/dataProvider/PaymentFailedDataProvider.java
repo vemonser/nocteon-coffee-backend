@@ -12,6 +12,7 @@ import com.nocteon.nocteon_api.mail.enums.EmailType;
 import com.nocteon.nocteon_api.order.entity.Order;
 import com.nocteon.nocteon_api.order.repository.OrderRepository;
 import com.nocteon.nocteon_api.payment.entity.Payment;
+import com.nocteon.nocteon_api.payment.enums.PaymentStatus;
 import com.nocteon.nocteon_api.payment.repository.PaymentRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -35,7 +36,9 @@ public class PaymentFailedDataProvider implements EmailTemplateDataProvider {
     public Map<String, Object> buildParams(Long orderId) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new IllegalStateException("Order not found: " + orderId));
-        Payment payment = paymentRepository.findFirstByOrderIdOrderByAttemptNumberDesc(orderId).orElse(null);
+        Payment payment = paymentRepository
+                .findFirstByOrderIdAndStatusOrderByAttemptNumberDesc(orderId, PaymentStatus.FAILED)
+                .orElse(null);
 
         String customerName = order.getUser() != null && order.getUser().getProfile() != null
                 && order.getUser().getProfile().getFullName() != null
