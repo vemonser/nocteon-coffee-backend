@@ -4,7 +4,7 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1240 tests, 0 failures, 0 errors (main @ f209d23, 2026-12-18).
+- `./mvnw -B verify` — 1242 tests, 0 failures, 0 errors (main @ 1458fb4, 2026-12-19).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -38,7 +38,7 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 - [ ] `CORS_ALLOWED_ORIGINS` names the real storefront/dashboard origins.
 - [ ] `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` set (the local
       `postgres/postgres` defaults are rejected by `ProdConfigGuard`).
-- [ ] `git push origin main` (main is 28 commits ahead of origin/main).
+- [ ] `git push origin main` (main is 30 commits ahead of origin/main).
 - [ ] `SPRING_PROFILES_ACTIVE=prod`.
 - [ ] Migration dry-run for V26 (`scheduler_locks`) and V27
       (`order_refunds.amount > 0`) against a production copy.
