@@ -10,10 +10,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -28,7 +35,11 @@ import com.nocteon.nocteon_api.auth.entity.User;
 import com.nocteon.nocteon_api.auth.enums.Provider;
 import com.nocteon.nocteon_api.auth.repository.UserRepository;
 import com.nocteon.nocteon_api.auth.security.UserPrincipal;
+import com.nocteon.nocteon_api.cart.dto.request.CartItemRequest;
+import com.nocteon.nocteon_api.cart.dto.response.CartResponse;
+import com.nocteon.nocteon_api.cart.service.CartService;
 import com.nocteon.nocteon_api.category.entity.Category;
+import com.nocteon.nocteon_api.common.exception.product.InsufficientStockException;
 import com.nocteon.nocteon_api.category.repository.CategoryRepository;
 import com.nocteon.nocteon_api.product.entity.Product;
 import com.nocteon.nocteon_api.product.entity.ProductVariant;
@@ -67,6 +78,8 @@ class CartFirstAccessIntegrationTest {
     private ProductRepository productRepository;
     @Autowired
     private ProductVariantRepository variantRepository;
+    @Autowired
+    private CartService cartService;
 
     @DynamicPropertySource
     static void jwtKeys(DynamicPropertyRegistry registry) {
@@ -192,6 +205,127 @@ class CartFirstAccessIntegrationTest {
         assertThat(jdbcTemplate.queryForObject(
                 "select count(*) from cart_items where cart_id = ?", Integer.class, cartId))
                 .isEqualTo(1);
+    }
+
+    private CartItemRequest item(int quantity) {
+        CartItemRequest request = new CartItemRequest();
+        request.setVariantId(variant.getId());
+        request.setQuantity(quantity);
+        return request;
+    }
+
+    @Test
+    void twoConcurrentFirstCartAccessesCreateExactlyOneCart() throws Exception {
+        UserPrincipal principal = UserPrincipal.create(customerA);
+        assertThat(cartIdOf(customerA)).isNull();
+
+        List<Object> outcomes = runConcurrently(
+                () -> cartService.getCart(principal),
+                () -> cartService.getCart(principal));
+
+        assertThat(outcomes).allSatisfy(outcome -> assertThat(outcome).isNotInstanceOf(Throwable.class));
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from carts where user_id = ?", Integer.class, customerA.getId()))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void twoConcurrentAddsOfTheSameVariantProduceOneLineWithSummedQuantity() throws Exception {
+        UserPrincipal principal = UserPrincipal.create(customerB);
+        assertThat(cartIdOf(customerB)).isNull();
+
+        List<Object> outcomes = runConcurrently(
+                () -> cartService.addItem(item(1), principal),
+                () -> cartService.addItem(item(1), principal));
+
+        assertThat(outcomes).allSatisfy(outcome -> assertThat(outcome).isNotInstanceOf(Throwable.class));
+        Long cartId = cartIdOf(customerB);
+        assertThat(cartId).isNotNull();
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from cart_items where cart_id = ?", Integer.class, cartId))
+                .as("one line, not duplicate rows")
+                .isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "select quantity from cart_items where cart_id = ?", Integer.class, cartId))
+                .as("both increments survived the lock")
+                .isEqualTo(2);
+    }
+
+    @Test
+    void updatingQuantityAboveAvailableStockIsRejected() throws Exception {
+        UserPrincipal principal = UserPrincipal.create(customerA);
+        CartResponse added = cartService.addItem(item(5), principal);
+        Long itemId = added.getItems().get(0).getId();
+        jdbcTemplate.update("update product_variants set stock_quantity = 5 where id = ?", variant.getId());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> cartService.updateItem(itemId, 10, principal))
+                .isInstanceOfSatisfying(InsufficientStockException.class, ex ->
+                        assertThat(ex.getAvailableQuantity()).isEqualTo(5));
+
+        assertThat(cartItemRepositoryQuantity(customerA)).isEqualTo(5);
+    }
+
+    @Test
+    void addingToAnExistingLineBeyondAvailableStockIsRejected() throws Exception {
+        UserPrincipal principal = UserPrincipal.create(customerB);
+        jdbcTemplate.update("update product_variants set reserved_quantity = 3 where id = ?", variant.getId());
+        cartService.addItem(item(5), principal);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> cartService.addItem(item(4), principal))
+                .isInstanceOfSatisfying(InsufficientStockException.class, ex ->
+                        assertThat(ex.getAvailableQuantity()).isEqualTo(7));
+
+        assertThat(cartItemRepositoryQuantity(customerB)).isEqualTo(5);
+    }
+
+    @Test
+    void addingAnItemToAConvertedCartReactivatesIt() throws Exception {
+        UserPrincipal principal = UserPrincipal.create(customerA);
+        cartService.getCart(principal);
+        Long cartId = cartIdOf(customerA);
+        jdbcTemplate.update("update carts set status = 'CONVERTED', converted_order_id = 77 where id = ?", cartId);
+
+        cartService.addItem(item(1), principal);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "select status from carts where id = ?", String.class, cartId)).isEqualTo("ACTIVE");
+        assertThat(jdbcTemplate.queryForObject(
+                "select converted_order_id from carts where id = ?", Long.class, cartId)).isNull();
+    }
+
+    private int cartItemRepositoryQuantity(User user) {
+        return jdbcTemplate.queryForObject(
+                "select quantity from cart_items where cart_id = (select id from carts where user_id = ?)",
+                Integer.class, user.getId());
+    }
+
+    @SafeVarargs
+    private List<Object> runConcurrently(Callable<?>... tasks) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(tasks.length);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<Object>> futures = new java.util.ArrayList<>();
+            for (Callable<?> task : tasks) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    try {
+                        return task.call();
+                    } catch (Throwable t) {
+                        return t;
+                    }
+                }));
+            }
+            start.countDown();
+            List<Object> results = new java.util.ArrayList<>();
+            for (Future<Object> future : futures) {
+                results.add(future.get(30, TimeUnit.SECONDS));
+            }
+            return results;
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private User customer(String tag) {

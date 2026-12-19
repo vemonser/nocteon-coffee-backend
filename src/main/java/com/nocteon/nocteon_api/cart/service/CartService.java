@@ -58,7 +58,7 @@ public class CartService {
 
     @Transactional
     public CartResponse addItem(CartItemRequest request, UserPrincipal principal) {
-        Cart cart = getOrCreateCart(principal.getUserId());
+        Cart cart = getOrCreateCartForUpdate(principal.getUserId());
 
         ProductVariant variant = variantRepository.findById(request.getVariantId())
                 .orElseThrow(() -> new ProductVariantNotFoundException());
@@ -78,8 +78,8 @@ public class CartService {
                 .ifPresentOrElse(
                         existing -> {
                             int newQty = existing.getQuantity() + request.getQuantity();
-                            if (newQty > variant.getStockQuantity()) {
-                                throw new InsufficientStockException(variant.getStockQuantity());
+                            if (newQty > variant.getAvailableStock()) {
+                                throw new InsufficientStockException(variant.getAvailableStock());
                             }
                             existing.setQuantity(newQty);
                             cartItemRepository.save(existing);
@@ -96,6 +96,11 @@ public class CartService {
                             cart.getItems().add(item);
                         });
 
+        if ("CONVERTED".equals(cart.getStatus())) {
+            cart.setStatus("ACTIVE");
+            cart.setConvertedOrderId(null);
+        }
+
         // Update last_activity_at so the dashboard's "last activity" and
         // abandoned-cart detection reflect real basket activity.
         cart.setLastActivityAt(java.time.Instant.now());
@@ -106,7 +111,7 @@ public class CartService {
 
     @Transactional
     public CartResponse updateItem(Long itemId, int quantity, UserPrincipal principal) {
-        Cart cart = getOrCreateCart(principal.getUserId());
+        Cart cart = getOrCreateCartForUpdate(principal.getUserId());
 
         CartItem item = cartItemRepository.findById(itemId)
                 .orElseThrow(CartItemNotFoundException::new);
@@ -120,11 +125,8 @@ public class CartService {
         if (quantity <= 0) {
             cart.getItems().remove(item);
         } else {
-            int delta = quantity - item.getQuantity();
-            if (delta > 0) {
-                if (quantity > variant.getAvailableStock() + item.getQuantity()) {
-                    throw new InsufficientStockException(variant.getAvailableStock());
-                }
+            if (quantity > variant.getAvailableStock()) {
+                throw new InsufficientStockException(variant.getAvailableStock());
             }
             item.setQuantity(quantity);
             cartItemRepository.save(item);
@@ -138,7 +140,7 @@ public class CartService {
 
     @Transactional
     public CartResponse removeItem(Long itemId, UserPrincipal principal) {
-        Cart cart = getOrCreateCart(principal.getUserId());
+        Cart cart = getOrCreateCartForUpdate(principal.getUserId());
 
         CartItem item = cartItemRepository.findById(itemId)
                 .orElseThrow(CartItemNotFoundException::new);
@@ -157,18 +159,27 @@ public class CartService {
 
     @Transactional
     public void clearCart(Long userId) {
-        Cart cart = getOrCreateCart(userId);
+        Cart cart = getOrCreateCartForUpdate(userId);
         cart.getItems().clear();
         cart.setLastActivityAt(java.time.Instant.now());
         cartRepository.save(cart);
     }
 
     private Cart getOrCreateCart(Long userId) {
+        cartRepository.insertIfAbsent(userId);
         return cartRepository.findByUserId(userId)
-                .orElseGet(() -> cartRepository.save(
-                        Cart.builder()
-                                .user(User.builder().id(userId).build())
-                                .build()));
+                .orElseThrow(() -> new IllegalStateException("Cart row missing after upsert for user " + userId));
+    }
+
+    /**
+     * Serializes cart mutations for one user: after the concurrency-safe insert,
+     * lock the cart row so two concurrent adds cannot each see "no line" and
+     * create duplicate rows or lose an increment.
+     */
+    private Cart getOrCreateCartForUpdate(Long userId) {
+        cartRepository.insertIfAbsent(userId);
+        return cartRepository.findByUserIdForUpdate(userId)
+                .orElseThrow(() -> new IllegalStateException("Cart row missing after upsert for user " + userId));
     }
 
     private CartResponse buildResponse(Cart cart) {

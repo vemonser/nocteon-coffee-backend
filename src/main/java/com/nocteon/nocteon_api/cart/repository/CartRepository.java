@@ -9,6 +9,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -19,6 +20,16 @@ import jakarta.persistence.LockModeType;
 
 public interface CartRepository extends JpaRepository<Cart, Long> {
     Optional<Cart> findByUserId(Long userId);
+
+    /**
+     * Concurrency-safe first access: one INSERT can win per user because
+     * {@code carts.user_id} is unique, and the losers conflict-do-nothing instead
+     * of failing with a duplicate-key error.
+     */
+    @Modifying
+    @Query(value = "INSERT INTO carts (user_id, status, created_at, updated_at) "
+            + "VALUES (:userId, 'ACTIVE', now(), now()) ON CONFLICT (user_id) DO NOTHING", nativeQuery = true)
+    int insertIfAbsent(@Param("userId") Long userId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM Cart c WHERE c.user.id = :userId")
