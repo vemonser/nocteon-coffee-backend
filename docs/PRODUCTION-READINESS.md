@@ -4,7 +4,7 @@ Last updated: 2026-12-18. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1251 tests, 0 failures, 0 errors (main @ 8eea8ac, 2026-12-19).
+- `./mvnw -B verify` — 1256 tests, 0 failures, 0 errors (main @ aab339a, 2026-12-19).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -87,4 +87,3 @@ Reported by the adversarial, security and business-logic reviews:
   have no 0–100 bound.
 - Webhook status changes do not write `order_status_history`.
 - `SchedulerLock.release` is not owner-scoped.
-- Cart first-access and concurrent add are not an upsert.
