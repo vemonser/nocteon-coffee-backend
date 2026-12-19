@@ -105,10 +105,6 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 
 ## Known P1 backlog (not deploy blockers)
 
-Reported by the adversarial, security and business-logic reviews:
-
-- Partial refund marks the order `REFUNDED`, understating revenue and
-  re-opening `retryPayment`.
-- COD revenue is never counted (`payment_status` stays PENDING).
-- Webhook status changes do not write `order_status_history`.
-- `SchedulerLock.release` is not owner-scoped.
+Reported by the adversarial, security and business-logic reviews: **none
+remaining** — all reported P1 items are resolved and covered by the tests
+listed under "Already green".
