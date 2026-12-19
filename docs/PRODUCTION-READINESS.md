@@ -4,7 +4,7 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1264 tests, 0 failures, 0 errors (main @ ac40675, 2026-12-19).
+- `./mvnw -B verify` — 1270 tests, 0 failures, 0 errors (main @ 026d5a8, 2026-12-19).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
