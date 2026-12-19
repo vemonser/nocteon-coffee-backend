@@ -66,6 +66,7 @@ public class OrderService {
         private final ProductVariantRepository variantRepository;
         private final InventoryMovementService inventoryService;
         private final PaymentService paymentService;
+        private final com.nocteon.nocteon_api.payment.repository.PaymentRepository paymentRepository;
         private final PromoCodeService promoCodeService;
         private final ApplicationEventPublisher eventPublisher;
         private final StoreSettingsService storeSettingsService;
@@ -265,7 +266,8 @@ public class OrderService {
         @Transactional
         public OrderPaymentResponse retryPayment(Long orderId, UserPrincipal principal) {
 
-                Order order = orderRepository.findByIdAndUserId(orderId, principal.getUserId())
+                // Row lock serializes double-clicks/parallel calls for the same order.
+                Order order = orderRepository.findByIdAndUserIdForUpdate(orderId, principal.getUserId())
                                 .orElseThrow(OrderNotFoundException::new);
 
                 if (order.getPaymentMethod() != PaymentMethod.ONLINE) {
@@ -279,6 +281,23 @@ public class OrderService {
                 if (order.getPaymentStatus() != PaymentStatus.PENDING
                                 && order.getPaymentStatus() != PaymentStatus.FAILED) {
                         throw new OrderNotPayableException("order is already paid or refunded");
+                }
+
+                // If an attempt is still PENDING and its link is stored, reuse it:
+                // this makes retry idempotent and lets a refreshed page get the
+                // same Paymob link back without creating a second attempt.
+                com.nocteon.nocteon_api.payment.entity.Payment latest = paymentRepository
+                                .findFirstByOrderIdOrderByAttemptNumberDesc(orderId).orElse(null);
+                if (latest != null && latest.getStatus() == PaymentStatus.PENDING
+                                && latest.getPaymentUrl() != null && !latest.getPaymentUrl().isBlank()) {
+                        order.setPaymentStatus(PaymentStatus.PENDING);
+                        order.setPaymentAttemptAt(Instant.now());
+                        orderRepository.save(order);
+                        return OrderPaymentResponse.builder()
+                                        .orderId(order.getId())
+                                        .total(order.getTotalAmount())
+                                        .paymentUrl(latest.getPaymentUrl())
+                                        .build();
                 }
 
                 // A new attempt is live: clear a previous FAILED flag and renew

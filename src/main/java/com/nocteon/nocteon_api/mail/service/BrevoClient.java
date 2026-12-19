@@ -90,6 +90,7 @@ public class BrevoClient {
         return switch (type) {
             case ORDER_CONFIRMATION -> templateProperties.getOrderConfirmation();
             case PAYMENT_SUCCESS -> templateProperties.getPaymentSuccess();
+            case PAYMENT_FAILED -> templateProperties.getPaymentFailed();
             case ABANDONED_CART -> templateProperties.getAbandonedCart();
             case ADMIN_BROADCAST -> templateProperties.getAdminBroadcast();
             case ORDER_SHIPPED -> templateProperties.getOrderShipped();

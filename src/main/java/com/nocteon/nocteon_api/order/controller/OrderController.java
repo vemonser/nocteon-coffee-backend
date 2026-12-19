@@ -141,6 +141,17 @@ public class OrderController {
                                                 "Orders retrieved"));
         }
 
+        @GetMapping("/orders/{id}")
+        @PreAuthorize("hasAuthority('order:read')")
+        public ResponseEntity<ApiResponse<OrderResponse>> getMyOrder(
+                        @PathVariable Long id,
+                        @AuthenticationPrincipal UserPrincipal principal) {
+                return ResponseEntity.ok(
+                                ApiResponse.success(
+                                                orderQueryService.getUserOrder(id, principal),
+                                                "Order retrieved"));
+        }
+
         /**
          * The orders of the dashboard, with EVERY filter the list offers.
          *

@@ -1,11 +1,14 @@
 package com.nocteon.nocteon_api.mail.listener;
 
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import com.nocteon.nocteon_api.mail.enums.EmailType;
 import com.nocteon.nocteon_api.mail.event.OrderPlacedEvent;
+import com.nocteon.nocteon_api.mail.event.PaymentFailedEvent;
 import com.nocteon.nocteon_api.mail.event.PaymentSucceededEvent;
 import com.nocteon.nocteon_api.mail.service.TransactionalEmailService;
 import com.nocteon.nocteon_api.order.entity.Order;
@@ -22,6 +25,7 @@ public class OrderEmailEventListener {
         private final TransactionalEmailService  emailService;
         private final OrderRepository orderRepository;
 
+        @Transactional(propagation = Propagation.REQUIRES_NEW)
         @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
         public void onOrderPlaced(OrderPlacedEvent event) {
                 Order order = orderRepository.findById(event.orderId())
@@ -35,6 +39,7 @@ public class OrderEmailEventListener {
                                 event.orderId());
         }
 
+        @Transactional(propagation = Propagation.REQUIRES_NEW)
         @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
         public void onPaymentSucceeded(PaymentSucceededEvent event) {
                 Order order = orderRepository.findById(event.orderId())
@@ -43,6 +48,20 @@ public class OrderEmailEventListener {
                 emailService.enqueueEmail(
                                 "PAYMENT-" + event.paymentId() + "-SUCCESS",
                                 EmailType.PAYMENT_SUCCESS,
+                                order.getUser().getEmail(),
+                                "ORDER",
+                                event.orderId());
+        }
+
+        @Transactional(propagation = Propagation.REQUIRES_NEW)
+        @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+        public void onPaymentFailed(PaymentFailedEvent event) {
+                Order order = orderRepository.findById(event.orderId())
+                                .orElseThrow(() -> new IllegalStateException("Order not found: " + event.orderId()));
+
+                emailService.enqueueEmail(
+                                "PAYMENT-" + event.paymentId() + "-FAILED",
+                                EmailType.PAYMENT_FAILED,
                                 order.getUser().getEmail(),
                                 "ORDER",
                                 event.orderId());

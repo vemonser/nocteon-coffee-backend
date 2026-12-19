@@ -148,7 +148,8 @@ class CheckoutStockBehaviourTest {
 
         orderService = new OrderService(
                 orderRepository, orderItemRepository, cartRepository, cartItemRepository,
-                addressRepository, variantRepository, inventoryService(), paymentService, realPromoCodeService(),
+                addressRepository, variantRepository, inventoryService(), paymentService, paymentRepository,
+                realPromoCodeService(),
                 eventPublisher(), storeSettingsService, shippingZoneService,
                 new OrderQueryService(orderRepository, paymentRepository,
                         mock(com.nocteon.nocteon_api.order.service.OrderRefundService.class)),

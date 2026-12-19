@@ -37,6 +37,10 @@ public class BrevoTemplateProperties {
         return templates.get("payment-success");
     }
 
+    public Long getPaymentFailed() {
+        return templates.get("payment-failed");
+    }
+
     public Long getAbandonedCart() {
         return templates.get("abandoned-cart");
     }

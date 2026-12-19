@@ -334,6 +334,7 @@ application:
     templates:
       order-confirmation: ${BREVO_TEMPLATE_ORDER_CONFIRMATION:}
       payment-success: ${BREVO_TEMPLATE_PAYMENT_SUCCESS:}
+      payment-failed: ${BREVO_TEMPLATE_PAYMENT_FAILED:}
       abandoned-cart: ${BREVO_TEMPLATE_ABANDONED_CART:}
       admin-broadcast: ${BREVO_TEMPLATE_ADMIN_BROADCAST:}
       order-shipped: ${BREVO_TEMPLATE_ORDER_SHIPPED:}

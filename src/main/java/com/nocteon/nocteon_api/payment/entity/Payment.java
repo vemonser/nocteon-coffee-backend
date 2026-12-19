@@ -45,6 +45,10 @@ public class Payment extends BaseEntity {
     @Column(name = "provider_order_id")
     private String providerOrderId;
 
+    /** The hosted payment-page URL for this attempt, so a retry after refresh reuses it. */
+    @Column(name = "payment_url", columnDefinition = "TEXT")
+    private String paymentUrl;
+
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal amount;
 

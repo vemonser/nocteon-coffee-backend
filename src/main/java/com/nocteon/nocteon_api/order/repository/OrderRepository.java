@@ -102,6 +102,11 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
 
         Optional<Order> findByIdAndUserId(Long id, Long userId);
 
+        /** Owner-scoped row lock: serializes retries so a double-click cannot create two attempts. */
+        @Lock(LockModeType.PESSIMISTIC_WRITE)
+        @Query("SELECT o FROM Order o WHERE o.id = :id AND o.user.id = :userId")
+        Optional<Order> findByIdAndUserIdForUpdate(@Param("id") Long id, @Param("userId") Long userId);
+
         /**
          * The order, locked until the transaction commits.
          *

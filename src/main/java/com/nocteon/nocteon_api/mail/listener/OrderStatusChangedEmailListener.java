@@ -1,6 +1,8 @@
 package com.nocteon.nocteon_api.mail.listener;
 
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
@@ -30,6 +32,7 @@ public class OrderStatusChangedEmailListener {
     private final TransactionalEmailService transactionalEmailService;
     private final OrderRepository orderRepository;
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderStatusChanged(OrderStatusChangedEvent event) {
         Order order = orderRepository.findById(event.orderId())

@@ -103,12 +103,14 @@ public class PaymentService {
                 authToken, providerOrderId, order.getTotalAmount(),
                 firstName, lastName, email, phone);
 
-        // 5. حدّث الـ Payment بالـ providerOrderId
+        // 5. حدّث الـ Payment بالـ providerOrderId والرابط (عشان الـ retry/الـ refresh يقدر يرجّعه)
+        String paymentUrl = "https://accept.paymob.com/api/acceptance/iframes/"
+                + iframeId + "?payment_token=" + paymentKey;
         payment.setProviderOrderId(providerOrderId);
+        payment.setPaymentUrl(paymentUrl);
         paymentRepository.save(payment);
 
-        return "https://accept.paymob.com/api/acceptance/iframes/"
-                + iframeId + "?payment_token=" + paymentKey;
+        return paymentUrl;
     }
 
     @Transactional
@@ -237,6 +239,8 @@ public class PaymentService {
                     });
                 }
                 eventPublisher.publishEvent(new PaymentSucceededEvent(order.getId(), payment.getAmount()));
+                eventPublisher.publishEvent(new com.nocteon.nocteon_api.mail.event.PaymentSucceededEvent(
+                        order.getId(), payment.getId()));
             }
 
         } else {
@@ -252,6 +256,8 @@ public class PaymentService {
                 // The unpaid sweep still cancels the order after the timeout,
                 // releasing stock, promo and writing the cancellation history.
                 order.setPaymentStatus(PaymentStatus.FAILED);
+                eventPublisher.publishEvent(new com.nocteon.nocteon_api.mail.event.PaymentFailedEvent(
+                        order.getId(), payment.getId()));
             } else {
                 log.warn("Failure webhook for order {} (status {}, payment {}) — order left untouched",
                         order.getId(), order.getStatus(), orderPaymentStatusBefore);

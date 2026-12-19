@@ -67,6 +67,8 @@ services:
         sync: false
       - key: BREVO_TEMPLATE_PAYMENT_SUCCESS
         sync: false
+      - key: BREVO_TEMPLATE_PAYMENT_FAILED
+        sync: false
       - key: BREVO_TEMPLATE_ABANDONED_CART
         sync: false
       - key: BREVO_TEMPLATE_ADMIN_BROADCAST

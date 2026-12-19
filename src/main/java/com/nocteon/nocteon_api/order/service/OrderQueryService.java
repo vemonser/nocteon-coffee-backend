@@ -146,6 +146,14 @@ public class OrderQueryService {
         return buildResponse(order);
     }
 
+    /** One of the caller's own orders — the customer order-tracking page's source. */
+    @Transactional(readOnly = true)
+    public OrderResponse getUserOrder(Long id, UserPrincipal principal) {
+        Order order = orderRepository.findByIdAndUserId(id, principal.getUserId())
+                .orElseThrow(() -> new com.nocteon.nocteon_api.common.exception.notFound.OrderNotFoundException());
+        return buildResponse(order);
+    }
+
     OrderResponse buildResponse(Order order) {
         List<OrderItemResponse> items = order.getItems().stream()
                 .map(item -> {

@@ -2,8 +2,13 @@ package com.nocteon.nocteon_api.order;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -15,6 +20,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -30,6 +41,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -52,6 +64,10 @@ import com.nocteon.nocteon_api.category.repository.CategoryRepository;
 import com.nocteon.nocteon_api.order.entity.Order;
 import com.nocteon.nocteon_api.order.enums.OrderStatus;
 import com.nocteon.nocteon_api.order.repository.OrderRepository;
+import com.nocteon.nocteon_api.mail.enums.EmailType;
+import com.nocteon.nocteon_api.mail.service.BrevoClient;
+import com.nocteon.nocteon_api.order.dto.response.OrderPaymentResponse;
+import com.nocteon.nocteon_api.order.service.OrderService;
 import com.nocteon.nocteon_api.order.service.UnpaidOrderExpiryService;
 import com.nocteon.nocteon_api.payment.entity.Payment;
 import com.nocteon.nocteon_api.payment.enums.PaymentMethod;
@@ -108,9 +124,13 @@ class OnlinePaymentFlowIntegrationTest {
     private PaymentRepository paymentRepository;
     @Autowired
     private UnpaidOrderExpiryService expiryService;
+    @Autowired
+    private OrderService orderService;
 
     @MockitoSpyBean
     private PaymentService paymentService;
+    @MockitoBean
+    private BrevoClient brevoClient;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -181,6 +201,7 @@ class OnlinePaymentFlowIntegrationTest {
             Order order = invocation.getArgument(0);
             int attempt = Math.toIntExact(paymentRepository.countByOrderId(order.getId())) + 1;
             long providerOrderId = 900_000L + order.getId() * 10 + attempt;
+            String url = "https://pay.test/checkout/" + order.getId() + "/" + attempt;
             paymentRepository.save(Payment.builder()
                     .order(order)
                     .attemptNumber(attempt)
@@ -188,10 +209,13 @@ class OnlinePaymentFlowIntegrationTest {
                     .currency("EGP")
                     .status(PaymentStatus.PENDING)
                     .providerOrderId(String.valueOf(providerOrderId))
+                    .paymentUrl(url)
                     .build());
-            return "https://pay.test/checkout/" + order.getId() + "/" + attempt;
+            return url;
         }).when(paymentService).initiatePayment(
                 any(Order.class), anyString(), anyString(), anyString(), anyString());
+        lenient().when(brevoClient.sendTransactionalEmail(anyString(), any(), anyMap()))
+                .thenReturn("brevo-test-message-id");
     }
 
     @AfterEach
@@ -199,6 +223,8 @@ class OnlinePaymentFlowIntegrationTest {
         List<Long> orderIds = jdbcTemplate.queryForList(
                 "select id from orders where user_id = ?", Long.class, customer.getId());
         for (Long orderId : orderIds) {
+            jdbcTemplate.update("delete from email_log where related_entity_type = 'ORDER' and related_entity_id = ?",
+                    orderId);
             jdbcTemplate.update("delete from promo_code_redemptions where order_id = ?", orderId);
             jdbcTemplate.update(
                     "delete from notifications where entity_type = 'order' and entity_id = ?", orderId);
@@ -234,12 +260,33 @@ class OnlinePaymentFlowIntegrationTest {
         assertThat(stockAndReserved()).containsExactly(2, 1);
         assertThat(jdbcTemplate.queryForObject("select status from carts where id = ?",
                 String.class, cart.getId())).isEqualTo("CONVERTED");
+        assertThat(emailStatus(orderId, EmailType.ORDER_CONFIRMATION))
+                .as("checkout sends the order confirmation email")
+                .isEqualTo("SENT");
+        verify(brevoClient).sendTransactionalEmail(
+                eq(customer.getEmail()),
+                eq(EmailType.ORDER_CONFIRMATION),
+                argThat(params -> String.valueOf(params.get("orderUrl"))
+                        .endsWith("/account/orders/" + orderId)));
 
-        // 2. Page refresh while payment is still pending → orders/me shows PENDING
+        // 2. Page refresh while payment is still pending → orders/me + order detail show PENDING
         mockMvc.perform(get("/api/orders/me").with(user(UserPrincipal.create(customer))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].status").value("PENDING"))
                 .andExpect(jsonPath("$.data.content[0].paymentStatus").value("PENDING"));
+        mockMvc.perform(get("/api/orders/{id}", orderId).with(user(UserPrincipal.create(customer))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.paymentStatus").value("PENDING"));
+
+        // Reopening the payment link while the attempt is still PENDING is idempotent:
+        // same URL, no second Payment row.
+        mockMvc.perform(post("/api/orders/{id}/payment/retry", orderId)
+                        .with(user(UserPrincipal.create(customer))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.paymentUrl")
+                        .value("https://pay.test/checkout/" + orderId + "/1"));
+        assertThat(paymentRepository.findByOrderIdOrderByAttemptNumberAsc(orderId)).hasSize(1);
 
         // Re-posting checkout from a refreshed page is refused by the empty cart.
         mockMvc.perform(post("/api/orders")
@@ -257,6 +304,30 @@ class OnlinePaymentFlowIntegrationTest {
         assertThat(paymentRepository.findById(attempt1.getId()).orElseThrow().getStatus())
                 .isEqualTo(PaymentStatus.FAILED);
         assertThat(stockAndReserved()).containsExactly(2, 1);
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from email_log where related_entity_type = 'ORDER' "
+                        + "and related_entity_id = ? and email_type = 'PAYMENT_FAILED'",
+                Integer.class, orderId))
+                .as("the declined payment sends the customer a retry email")
+                .isEqualTo(1);
+        assertThat(emailStatus(orderId, EmailType.PAYMENT_FAILED)).isEqualTo("SENT");
+        verify(brevoClient).sendTransactionalEmail(
+                eq(customer.getEmail()),
+                eq(EmailType.PAYMENT_FAILED),
+                argThat(params -> String.valueOf(params.get("orderUrl"))
+                                .endsWith("/account/orders/" + orderId)
+                        && String.valueOf(params.get("retryUrl"))
+                                .endsWith("/account/orders/" + orderId + "?retry=1")));
+
+        // A duplicate failure webhook is a no-op and sends no second e-mail.
+        deliverWebhook(attempt1, amountCents, false);
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from email_log where related_entity_type = 'ORDER' "
+                        + "and related_entity_id = ? and email_type = 'PAYMENT_FAILED'",
+                Integer.class, orderId))
+                .isEqualTo(1);
+        verify(brevoClient, times(1)).sendTransactionalEmail(
+                eq(customer.getEmail()), eq(EmailType.PAYMENT_FAILED), anyMap());
 
         mockMvc.perform(get("/api/orders/me").with(user(UserPrincipal.create(customer))))
                 .andExpect(status().isOk())
@@ -271,6 +342,11 @@ class OnlinePaymentFlowIntegrationTest {
                         .with(user(UserPrincipal.create(customer))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.orderId").value(orderId))
+                .andExpect(jsonPath("$.data.paymentUrl").value("https://pay.test/checkout/" + orderId + "/2"));
+        // A second click while attempt 2 is PENDING reuses the same link (idempotent).
+        mockMvc.perform(post("/api/orders/{id}/payment/retry", orderId)
+                        .with(user(UserPrincipal.create(customer))))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.paymentUrl").value("https://pay.test/checkout/" + orderId + "/2"));
 
         List<Payment> payments = paymentRepository.findByOrderIdOrderByAttemptNumberAsc(orderId);
@@ -308,11 +384,27 @@ class OnlinePaymentFlowIntegrationTest {
                 Integer.class, orderId))
                 .isEqualTo(1);
 
-        // 6. Refresh after payment → orders/me shows CONFIRMED/PAID
+        // 6. Refresh after payment → orders/me and order detail show CONFIRMED/PAID
         mockMvc.perform(get("/api/orders/me").with(user(UserPrincipal.create(customer))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.data.content[0].paymentStatus").value("PAID"));
+        mockMvc.perform(get("/api/orders/{id}", orderId).with(user(UserPrincipal.create(customer))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.paymentStatus").value("PAID"));
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from email_log where related_entity_type = 'ORDER' "
+                        + "and related_entity_id = ? and email_type = 'PAYMENT_SUCCESS'",
+                Integer.class, orderId))
+                .as("the successful payment sends the customer a receipt email")
+                .isEqualTo(1);
+        assertThat(emailStatus(orderId, EmailType.PAYMENT_SUCCESS)).isEqualTo("SENT");
+        verify(brevoClient).sendTransactionalEmail(
+                eq(customer.getEmail()),
+                eq(EmailType.PAYMENT_SUCCESS),
+                argThat(params -> String.valueOf(params.get("orderUrl"))
+                        .endsWith("/account/orders/" + orderId)));
 
         // 7. Retry after paid is refused with a structured 409, and duplicate webhook is a no-op.
         mockMvc.perform(post("/api/orders/{id}/payment/retry", orderId)
@@ -362,6 +454,43 @@ class OnlinePaymentFlowIntegrationTest {
     }
 
     @Test
+    @Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void twoConcurrentRetriesCreateOnlyOneNewAttempt() throws Exception {
+        long orderId = createOnlineOrder();
+        Payment attempt1 = latestPayment(orderId);
+        deliverWebhook(attempt1, amountCents(orderId), false);
+
+        UserPrincipal principal = UserPrincipal.create(customer);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Callable<OrderPaymentResponse> retry = () -> {
+                ready.countDown();
+                start.await();
+                return orderService.retryPayment(orderId, principal);
+            };
+            Future<OrderPaymentResponse> first = pool.submit(retry);
+            Future<OrderPaymentResponse> second = pool.submit(retry);
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            OrderPaymentResponse firstResult = first.get(30, TimeUnit.SECONDS);
+            OrderPaymentResponse secondResult = second.get(30, TimeUnit.SECONDS);
+            String expectedUrl = "https://pay.test/checkout/" + orderId + "/2";
+            assertThat(firstResult.getPaymentUrl()).isEqualTo(expectedUrl);
+            assertThat(secondResult.getPaymentUrl()).isEqualTo(expectedUrl);
+
+            List<Payment> payments = paymentRepository.findByOrderIdOrderByAttemptNumberAsc(orderId);
+            assertThat(payments).hasSize(2);
+            assertThat(payments.get(1).getAttemptNumber()).isEqualTo(2);
+            assertThat(payments.get(1).getStatus()).isEqualTo(PaymentStatus.PENDING);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void aCashOnDeliveryOrderCannotUseTheOnlineRetryEndpoint() throws Exception {
         mockMvc.perform(post("/api/orders")
                         .with(user(UserPrincipal.create(customer)))
@@ -394,6 +523,10 @@ class OnlinePaymentFlowIntegrationTest {
                 .build());
         try {
             mockMvc.perform(post("/api/orders/{id}/payment/retry", orderId)
+                            .with(user(UserPrincipal.create(intruder))))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"));
+            mockMvc.perform(get("/api/orders/{id}", orderId)
                             .with(user(UserPrincipal.create(intruder))))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"));
@@ -433,6 +566,13 @@ class OnlinePaymentFlowIntegrationTest {
         return jdbcTemplate.queryForObject(
                 "select stock_quantity, reserved_quantity from product_variants where id = ?",
                 (rs, rowNum) -> List.of(rs.getInt(1), rs.getInt(2)), variant.getId());
+    }
+
+    private String emailStatus(long orderId, EmailType type) {
+        return jdbcTemplate.queryForObject(
+                "select status from email_log where related_entity_type = 'ORDER' "
+                        + "and related_entity_id = ? and email_type = ?",
+                String.class, orderId, type.name());
     }
 
     private long amountCents(long orderId) {

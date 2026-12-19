@@ -22,6 +22,7 @@ public class OrderConfirmationDataProvider implements EmailTemplateDataProvider 
 
     private final OrderRepository orderRepository;
     private final MessageSource messageSource;
+    private final OrderEmailLinks orderEmailLinks;
 
     @Override
     public EmailType supports() {
@@ -47,6 +48,7 @@ public class OrderConfirmationDataProvider implements EmailTemplateDataProvider 
         params.put("recipientEmail", order.getUser() != null ? order.getUser().getEmail() : null);
         params.put("orderId", order.getId());
         params.put("orderNumber", order.getOrderNumber());
+        params.put("orderUrl", orderEmailLinks.orderUrl(order.getId()));
         // Brevo answers 4xx "subject is required" when a template send carries
         // no subject, and the template's own subject does not satisfy it. The
         // caller's locale wins; a customer checkout and an admin resend each
