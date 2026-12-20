@@ -58,7 +58,8 @@ class DashboardSurfaceGateTest {
             "/api/dashboard/product-options",
             "/api/dashboard/shipping-zones",
             "/api/dashboard/ai/status",
-            "/api/dashboard/settings"
+            "/api/dashboard/settings",
+            "/api/dashboard/policies"
     })
     void aStaffTokenWithoutTheDashboardGateIsRefused(String path) throws Exception {
         mockMvc.perform(get(path).with(user("staff").authorities(ORDER_READ)))

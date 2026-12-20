@@ -121,6 +121,11 @@ public enum AuditAction {
     // Settings
     STORE_SETTINGS_UPDATE,
 
+    // Store policies
+    STORE_POLICY_CREATE,
+    STORE_POLICY_UPDATE,
+    STORE_POLICY_DELETE,
+
     // Shipping
     SHIPPING_ZONE_CREATE,
     SHIPPING_ZONE_UPDATE,
