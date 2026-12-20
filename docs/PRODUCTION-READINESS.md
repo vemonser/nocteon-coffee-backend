@@ -1,10 +1,10 @@
 # Production readiness — v1
 
-Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
+Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1284 tests, 0 failures, 0 errors (main @ 69ef493, 2026-12-19).
+- `./mvnw -B verify` — 1298 tests, 0 failures, 0 errors (main @ e9a0b01, 2026-12-20).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -101,6 +101,31 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
   test properties point Brevo at localhost so the suite never uses real egress
   (`OrderInvoiceIntegrationTest`, `OrderAuditCoverageIntegrationTest`,
   `OnlinePaymentFlowIntegrationTest`, `OrderEmailLinksTest`).
+- Monitoring & operational alerts: `/actuator/prometheus` is exposed and gated
+  by the existing `/actuator/**` -> `audit:read` rule (anonymous 401, customer
+  403, staff 200); Boot 4's Prometheus export is explicitly enabled. Custom
+  `PaymentMetrics` counters cover payment webhooks by outcome (success, failed,
+  duplicate, pending, invalid_hmac, missing_payload, missing_order,
+  unknown_payment, amount_mismatch, late_capture), checkouts by method, retries
+  reused/new, attempts, refunds manual/gateway, expired unpaid orders and
+  gateway errors. `HttpErrorAlertFilter` turns any non-actuator HTTP 5xx into a
+  CRITICAL `HTTP_SERVER_ERROR` alert (4xx ignored); payment webhooks raise
+  `WEBHOOK_INVALID_HMAC`, `WEBHOOK_UNKNOWN_PAYMENT`, `WEBHOOK_AMOUNT_MISMATCH`
+  and `LATE_PAYMENT_CAPTURE`. Alerts are deduped per type+key by a configurable
+  cooldown (`ALERT_COOLDOWN`, default 5m) with a bounded dedupe map, persisted
+  in the caller transaction to `system_alerts` (V33) so the payment webhook
+  reuses its pooled connection instead of opening a second one while holding
+  row locks (a rolled-back capture leaves no alert), logged as `SYSTEM_ALERT`,
+  and pushed after commit to the optional Slack-compatible `ALERT_WEBHOOK_URL`
+  on a dedicated `alertTaskExecutor` with AbortPolicy (queue saturation drops
+  the webhook, never runs HTTP on the request thread). Staff-only
+  `GET /api/dashboard/alerts` (`dashboard:read` + `audit:read`) lists recent
+  alerts. Committed responses mid-stream (SSE disconnect) are not alerted.
+  Alerting failures never break the business request. Tests: `PaymentMetricsTest`,
+  `AlertServiceTest`, `AlertWebhookNotifierTest`, `HttpErrorAlertFilterTest`,
+  `AsyncConfigTest`, `PaymentMonitoringIntegrationTest`,
+  `OnlinePaymentFlowIntegrationTest` (counter checks) and
+  `LatePaymentCaptureIntegrationTest` (durable late-capture alert).
 - COD refunds are manual cash records (no gateway payment exists): the refund
   row carries `gatewayReference = null` / `manual = true`; partial keeps PAID,
   full sets REFUNDED (`OrderRefundServiceTest`).
@@ -114,15 +139,16 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 - [ ] `CORS_ALLOWED_ORIGINS` names the real storefront/dashboard origins.
 - [ ] `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` set (the local
       `postgres/postgres` defaults are rejected by `ProdConfigGuard`).
-- [x] `git push origin main` — pushed 2026-12-19 (origin/main matches local main).
+- [x] `git push origin main` — pushed 2026-12-20 (origin/main matches local main).
 - [ ] `SPRING_PROFILES_ACTIVE=prod`.
 - [ ] Migration dry-run for V26 (`scheduler_locks`), V27
       (`order_refunds.amount > 0`), V28 (`verification_codes.failed_attempts`),
       V29 (`scheduler_locks.owner`), V30 (`orders.payment_attempt_at`),
-      V31 (`payments.payment_url`) and V32 (`payments` unique indexes on
-      `(order_id, attempt_number)` and non-null `provider_order_id`) against a
-      production copy. If existing data has duplicate attempt numbers/provider
-      order ids, reconcile them before V32 or deployment will fail.
+      V31 (`payments.payment_url`), V32 (`payments` unique indexes on
+      `(order_id, attempt_number)` and non-null `provider_order_id`) and V33
+      (`system_alerts`) against a production copy. If existing data has duplicate
+      attempt numbers/provider order ids, reconcile them before V32 or
+      deployment will fail.
 - [ ] Rotate every token exposed by the old `.quality` artifacts
       (`docs/SECRET-ROTATION.md`); deletion from the tip is not rotation.
 
@@ -130,11 +156,22 @@ Last updated: 2026-12-19. This is the deploy checklist, not a wish list.
 
 - [ ] Full `./mvnw -B verify` on the exact commit being released.
 - [ ] Backup the production database.
-- [ ] Brevo dashboard: create/configure the `payment-failed` template and set
-      `BREVO_TEMPLATE_PAYMENT_FAILED` in Render (`sync: false`); variables:
+- [x] Brevo dashboard templates updated 2026-12-20 (verified live):
+      `Order Confirmation #1` and `Payment Success #2` now render
+      `{{ params.orderUrl }}`; `Payment Failed #6` is Active with
       `customerName`, `orderNumber`, `orderUrl`, `retryUrl`, `amount`,
-      `currency`, `subject`. Update `order-confirmation` and `payment-success`
-      templates to render their `orderUrl` parameter.
+      `currency` and `subject`.
+- [ ] Set `BREVO_TEMPLATE_PAYMENT_FAILED=6` in the Render service (and confirm
+      `BREVO_TEMPLATE_ORDER_CONFIRMATION=1` / `BREVO_TEMPLATE_PAYMENT_SUCCESS=2`).
+      `render.yaml` already declares `BREVO_TEMPLATE_PAYMENT_FAILED` with
+      `sync: false`. Both logged-in Render workspaces (`abdelrhman` and
+      `vemonser`) showed 0 services on 2026-12-20, so this stays pending until
+      the service/blueprint exists.
+- [ ] (Optional) Set `ALERT_WEBHOOK_URL` in Render to a Slack-compatible
+      incoming webhook for push alerts; left blank, alerts remain in
+      `system_alerts`, logs and `/api/dashboard/alerts`. Scrape
+      `/actuator/prometheus` with an `audit:read` token for external
+      dashboards/alert rules.
 - [ ] Check the Render health path `/actuator/health/readiness`.
 - [ ] Confirm the app logs at INFO in prod and does not log SQL bind values.
 - [ ] Confirm the dashboard origin is in CORS and the storefront can reach
