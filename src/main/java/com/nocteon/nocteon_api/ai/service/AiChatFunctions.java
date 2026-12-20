@@ -8,6 +8,14 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import com.nocteon.nocteon_api.cart.proposal.CartConfirmationChannel;
+import com.nocteon.nocteon_api.cart.proposal.CartConfirmationResponse;
+import com.nocteon.nocteon_api.cart.proposal.CartProposalNotFoundException;
+import com.nocteon.nocteon_api.cart.proposal.CartProposalResponse;
+import com.nocteon.nocteon_api.cart.proposal.CartProposalService;
+import com.nocteon.nocteon_api.cart.proposal.CartProposalUnavailableException;
+import com.nocteon.nocteon_api.common.exception.notFound.ProductVariantNotFoundException;
+import com.nocteon.nocteon_api.common.exception.product.InsufficientStockException;
 import com.nocteon.nocteon_api.order.service.CustomerOrderLookup;
 import com.nocteon.nocteon_api.product.dto.response.ProductCardResponse;
 
@@ -105,6 +113,19 @@ public class AiChatFunctions {
             "Store policies are unavailable right now. Tell the visitor to try later and do not "
                     + "answer from memory.";
 
+    static final String CART_UNAVAILABLE =
+            "Cart updates are temporarily unavailable. Tell the visitor to try again later and do "
+                    + "not claim the item was added.";
+
+    static final String PROPOSE_NEEDS_CONFIRMATION =
+            "A pending cart proposal was created. Ask the visitor to confirm explicitly using the "
+                    + "confirmation card or by saying yes. Do not claim the item was added until "
+                    + "confirmation succeeds.";
+
+    static final String PROPOSAL_NOT_CONFIRMABLE =
+            "That cart proposal is no longer available or cannot be confirmed. Ask the visitor to "
+                    + "choose the item again; do not claim it was added.";
+
     /**
      * Slugs returned by {@code search_products} while serving the turn this instance was minted
      * for.
@@ -113,6 +134,8 @@ public class AiChatFunctions {
      * instances through {@link #newTurn(AiTurnContext)}.
      */
     private final List<String> citedSlugs = new ArrayList<>();
+    private final List<CartProposalResponse> proposals = new ArrayList<>();
+    private final List<CartConfirmationResponse> confirmations = new ArrayList<>();
 
     private final CatalogSearch catalogSearch;
     private final CoffeeFactSheet factSheet;
@@ -121,6 +144,7 @@ public class AiChatFunctions {
     private final BrewingSuitabilityService brewingSuitability;
     private final StorePolicyLookupService storePolicyLookup;
     private final CustomerOrderLookup customerOrderLookup;
+    private final CartProposalService cartProposalService;
     private AiTurnContext context;
 
     /**
@@ -134,7 +158,7 @@ public class AiChatFunctions {
     public AiChatFunctions newTurn(AiTurnContext context) {
         AiChatFunctions turn = new AiChatFunctions(
                 catalogSearch, factSheet, brewingGuides, cards, brewingSuitability, storePolicyLookup,
-                customerOrderLookup);
+                customerOrderLookup, cartProposalService);
         turn.context = context;
         return turn;
     }
@@ -146,6 +170,14 @@ public class AiChatFunctions {
      */
     public List<String> citedSlugs() {
         return List.copyOf(citedSlugs);
+    }
+
+    public List<CartProposalResponse> proposals() {
+        return List.copyOf(proposals);
+    }
+
+    public List<CartConfirmationResponse> confirmations() {
+        return List.copyOf(confirmations);
     }
 
     // --- tools ------------------------------------------------------------------------------
@@ -322,6 +354,74 @@ public class AiChatFunctions {
             log.warn("Brewing guide unavailable for method {}, reporting nothing: {}",
                     method, e.getMessage());
             return BrewingGuideLookup.UNKNOWN_BREWING_METHOD;
+        }
+    }
+
+    @Tool(name = "propose_add_to_cart",
+            description = """
+                    Propose adding one exact product variant and quantity to the cart. This does \
+                    NOT add anything: it creates a pending proposal that the visitor must confirm \
+                    explicitly. If the product has multiple variants and the visitor has not chosen \
+                    one, ask which variant they want first using get_product_details. After this \
+                    tool succeeds, ask the visitor to confirm and never claim the item is already \
+                    in the cart.""")
+    public String proposeAddToCart(
+            @ToolParam(description = "The exact variantId from get_product_details")
+            Long variantId,
+            @ToolParam(description = "How many units to add, at least 1")
+            Integer quantity) {
+        if (variantId == null || quantity == null || quantity < 1) {
+            return "A valid variant and a quantity of at least one are required. Ask the visitor "
+                    + "which variant and how many they want.";
+        }
+        try {
+            CartProposalResponse proposal = cartProposalService.propose(variantId, quantity, context);
+            proposals.add(proposal);
+            return PROPOSE_NEEDS_CONFIRMATION;
+        } catch (ProductVariantNotFoundException e) {
+            return "That variant is not available. Tell the visitor it is unavailable and do not "
+                    + "suggest another variant unless it comes from get_product_details.";
+        } catch (InsufficientStockException e) {
+            return "There is not enough stock for that quantity. Tell the visitor how many units are "
+                    + "available and ask for a smaller quantity.";
+        } catch (CartProposalUnavailableException e) {
+            return CART_UNAVAILABLE;
+        } catch (Exception e) {
+            log.warn("Could not create cart proposal: {}", e.getMessage());
+            return CART_UNAVAILABLE;
+        }
+    }
+
+    @Tool(name = "confirm_cart_proposal",
+            description = """
+                    Confirm a pending cart proposal after the visitor explicitly confirmed it in \
+                    a later turn (for example by saying yes). Never call this in the same turn that \
+                    created the proposal and never call it without the visitor's explicit \
+                    confirmation. Logged-in visitors get the item added to their server cart; \
+                    guests get a local-cart action for the storefront.""")
+    public String confirmCartProposal(
+            @ToolParam(description = "The proposalId returned by propose_add_to_cart")
+            String proposalId) {
+        if (!StringUtils.hasText(proposalId)) {
+            return "No cart proposal was provided. Ask the visitor to choose an item to add and do "
+                    + "not claim anything was added.";
+        }
+        try {
+            CartConfirmationResponse confirmation = cartProposalService.confirm(
+                    proposalId, context.sessionId(), context.principal(), context.turnId());
+            confirmations.add(confirmation);
+            if (confirmation.getChannel() == CartConfirmationChannel.GUEST_LOCAL) {
+                return "Cart item confirmed. The local cart action is ready for the storefront to "
+                        + "apply to the guest's local cart.";
+            }
+            return "Cart item confirmed and added to the visitor's server cart.";
+        } catch (CartProposalNotFoundException e) {
+            return PROPOSAL_NOT_CONFIRMABLE;
+        } catch (CartProposalUnavailableException e) {
+            return CART_UNAVAILABLE;
+        } catch (Exception e) {
+            log.warn("Could not confirm cart proposal: {}", e.getMessage());
+            return CART_UNAVAILABLE;
         }
     }
 

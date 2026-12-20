@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -13,12 +14,16 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.nocteon.nocteon_api.ai.config.AiProperties;
+import com.nocteon.nocteon_api.ai.dto.request.CartProposalDecisionRequest;
 import com.nocteon.nocteon_api.ai.dto.request.ChatRequest;
 import com.nocteon.nocteon_api.ai.dto.response.ChatMessageResponse;
 import com.nocteon.nocteon_api.ai.dto.response.ChatResponse;
 import com.nocteon.nocteon_api.ai.exception.AiUnavailableException;
 import com.nocteon.nocteon_api.ai.service.AiChatService;
 import com.nocteon.nocteon_api.ai.service.AiChatSessionStore;
+import com.nocteon.nocteon_api.auth.security.UserPrincipal;
+import com.nocteon.nocteon_api.cart.proposal.CartConfirmationResponse;
+import com.nocteon.nocteon_api.cart.proposal.CartProposalService;
 import com.nocteon.nocteon_api.common.dto.ApiResponse;
 
 import jakarta.validation.Valid;
@@ -50,6 +55,7 @@ public class AiChatController {
 
     private final AiChatService aiChatService;
     private final AiChatSessionStore sessionStore;
+    private final CartProposalService cartProposalService;
     private final AiProperties properties;
 
     /**
@@ -95,6 +101,38 @@ public class AiChatController {
                 .toList();
 
         return ResponseEntity.ok(ApiResponse.success(messages, "History retrieved"));
+    }
+
+    /**
+     * Explicit UI confirmation for a pending cart proposal.
+     *
+     * <p>Works for both guests and authenticated customers: the principal is optional and comes
+     * only from the JWT. Guests receive a {@code GUEST_LOCAL} action to apply in the browser;
+     * authenticated customers are added to their server cart by the service.
+     */
+    @PostMapping("/cart/confirm")
+    public ResponseEntity<ApiResponse<CartConfirmationResponse>> confirmCart(
+            @Valid @RequestBody CartProposalDecisionRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requireChatbotEnabled();
+
+        return ResponseEntity.ok(ApiResponse.success(
+                cartProposalService.confirm(
+                        request.getProposalId(), request.getSessionId(), principal, null),
+                "Cart item confirmed"));
+    }
+
+    /**
+     * Cancels a pending cart proposal so a later confirm cannot apply it.
+     */
+    @PostMapping("/cart/cancel")
+    public ResponseEntity<ApiResponse<Void>> cancelCart(
+            @Valid @RequestBody CartProposalDecisionRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requireChatbotEnabled();
+
+        cartProposalService.cancel(request.getProposalId(), request.getSessionId(), principal);
+        return ResponseEntity.ok(ApiResponse.success(null, "Cart proposal cancelled"));
     }
 
     /**

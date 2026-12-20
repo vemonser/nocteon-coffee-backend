@@ -29,6 +29,15 @@ import com.nocteon.nocteon_api.origin.entity.Origin;
 import com.nocteon.nocteon_api.origin.entity.OriginTranslation;
 import com.nocteon.nocteon_api.processingMethod.entity.ProcessingMethod;
 import com.nocteon.nocteon_api.processingMethod.entity.ProcessingMethodTranslation;
+import com.nocteon.nocteon_api.cart.proposal.CartActionResponse;
+import com.nocteon.nocteon_api.cart.proposal.CartConfirmationChannel;
+import com.nocteon.nocteon_api.cart.proposal.CartConfirmationResponse;
+import com.nocteon.nocteon_api.cart.proposal.CartProposalNotFoundException;
+import com.nocteon.nocteon_api.cart.proposal.CartProposalResponse;
+import com.nocteon.nocteon_api.cart.proposal.CartProposalService;
+import com.nocteon.nocteon_api.cart.proposal.CartProposalUnavailableException;
+import com.nocteon.nocteon_api.common.exception.notFound.ProductVariantNotFoundException;
+import com.nocteon.nocteon_api.common.exception.product.InsufficientStockException;
 import com.nocteon.nocteon_api.order.service.CustomerOrderLookup;
 import com.nocteon.nocteon_api.product.dto.response.ProductCardResponse;
 import com.nocteon.nocteon_api.product.entity.CoffeeDetails;
@@ -83,6 +92,7 @@ class AiChatFunctionsTest {
     @Mock private ProductBrewingMethodRepository productBrewingMethodRepository;
     @Mock private StorePolicyRepository storePolicyRepository;
     @Mock private CustomerOrderLookup customerOrderLookup;
+    @Mock private CartProposalService cartProposalService;
     @Mock private TransactionOperations transactions;
 
     private AiChatFunctions functions;
@@ -115,7 +125,8 @@ class AiChatFunctionsTest {
                 new ProductCardBuilder(productRepository, productResponseMapper, transactions),
                 new BrewingSuitabilityService(brewingMethodRepository, productBrewingMethodRepository),
                 policyLookup,
-                customerOrderLookup);
+                customerOrderLookup,
+                cartProposalService);
     }
 
     /** Similarities in the order the vector store returned them, which is not sorted. */
@@ -711,6 +722,118 @@ class AiChatFunctionsTest {
 
         assertThat(turn.getMyOrders(3)).isEqualTo(CustomerOrderLookup.ORDER_UNAVAILABLE);
         assertThat(turn.getOrderStatus("ORD-1")).isEqualTo(CustomerOrderLookup.ORDER_UNAVAILABLE);
+    }
+
+    // --- propose_add_to_cart / confirm_cart_proposal ---------------------------------------------
+
+    private static CartProposalResponse proposalResponse() {
+        return CartProposalResponse.builder()
+                .proposalId("p1").productSlug("brazil-mogiana").productName("Brazil Mogiana")
+                .variantId(10L).variantLabel("Weight: 250g").quantity(2)
+                .unitPrice(new BigDecimal("120.00")).totalPrice(new BigDecimal("240.00"))
+                .expiresAt(java.time.Instant.parse("2026-12-20T22:45:00Z"))
+                .build();
+    }
+
+    private static CartActionResponse actionResponse() {
+        return CartActionResponse.builder()
+                .variantId(10L).quantity(2).productSlug("brazil-mogiana")
+                .productName("Brazil Mogiana").variantLabel("Weight: 250g")
+                .unitPrice(new BigDecimal("120.00"))
+                .build();
+    }
+
+    @Test
+    void proposeRecordsProposalAndDoesNotClaimAdded() {
+        when(cartProposalService.propose(eq(10L), eq(2), any(AiTurnContext.class)))
+                .thenReturn(proposalResponse());
+
+        String result = functions.proposeAddToCart(10L, 2);
+
+        assertThat(result.toLowerCase(Locale.ROOT)).contains("proposal").contains("confirm");
+        assertThat(functions.proposals())
+                .extracting(CartProposalResponse::getProposalId)
+                .containsExactly("p1");
+        assertThat(functions.confirmations()).isEmpty();
+        verify(cartProposalService).propose(eq(10L), eq(2), any(AiTurnContext.class));
+    }
+
+    @Test
+    void proposeRejectsInvalidQuantityWithoutCallingService() {
+        assertThat(functions.proposeAddToCart(10L, 0).toLowerCase(Locale.ROOT)).contains("quantity");
+        assertThat(functions.proposeAddToCart(null, 2).toLowerCase(Locale.ROOT)).contains("variant");
+        assertThat(functions.proposals()).isEmpty();
+        verifyNoInteractions(cartProposalService);
+    }
+
+    @Test
+    void proposeReturnsInstructionOnStockVariantAndRedisErrors() {
+        when(cartProposalService.propose(eq(10L), eq(9), any(AiTurnContext.class)))
+                .thenThrow(new InsufficientStockException(4));
+        assertThat(functions.proposeAddToCart(10L, 9).toLowerCase(Locale.ROOT))
+                .contains("stock").doesNotContain("in your cart");
+
+        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class)))
+                .thenThrow(new ProductVariantNotFoundException());
+        assertThat(functions.proposeAddToCart(10L, 1).toLowerCase(Locale.ROOT))
+                .contains("variant");
+
+        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class)))
+                .thenThrow(new CartProposalUnavailableException());
+        assertThat(functions.proposeAddToCart(10L, 1).toLowerCase(Locale.ROOT))
+                .contains("unavailable");
+
+        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class)))
+                .thenThrow(new RuntimeException("boom"));
+        assertThat(functions.proposeAddToCart(10L, 1).toLowerCase(Locale.ROOT))
+                .contains("unavailable");
+        assertThat(functions.proposals()).isEmpty();
+    }
+
+    @Test
+    void confirmRecordsConfirmationForServerAndGuest() {
+        CartConfirmationResponse server = CartConfirmationResponse.builder()
+                .proposalId("p1").status("CONFIRMED").channel(CartConfirmationChannel.SERVER_CART)
+                .action(actionResponse()).cartItemCount(2).cartTotal(new BigDecimal("240.00")).build();
+        when(cartProposalService.confirm("p1", "s1", null, "turn-1")).thenReturn(server);
+
+        String serverText = functions.confirmCartProposal("p1");
+
+        assertThat(serverText.toLowerCase(Locale.ROOT)).contains("confirmed");
+        assertThat(functions.confirmations()).containsExactly(server);
+
+        CartConfirmationResponse guest = CartConfirmationResponse.builder()
+                .proposalId("p2").status("CONFIRMED").channel(CartConfirmationChannel.GUEST_LOCAL)
+                .action(actionResponse()).build();
+        when(cartProposalService.confirm("p2", "s1", null, "turn-1")).thenReturn(guest);
+
+        String guestText = functions.confirmCartProposal("p2");
+
+        assertThat(guestText.toLowerCase(Locale.ROOT)).contains("local").contains("confirmed");
+        assertThat(functions.confirmations()).containsExactly(server, guest);
+    }
+
+    @Test
+    void confirmRejectsSameTurnAndExpiredViaInstruction() {
+        when(cartProposalService.confirm("p1", "s1", null, "turn-1"))
+                .thenThrow(new CartProposalNotFoundException());
+
+        String result = functions.confirmCartProposal("p1");
+
+        assertThat(result.toLowerCase(Locale.ROOT)).contains("no longer available");
+        assertThat(functions.confirmations()).isEmpty();
+    }
+
+    @Test
+    void confirmNeverThrows() {
+        assertThat(functions.confirmCartProposal("  ").toLowerCase(Locale.ROOT))
+                .contains("proposal");
+        verifyNoInteractions(cartProposalService);
+
+        when(cartProposalService.confirm("boom", "s1", null, "turn-1"))
+                .thenThrow(new RuntimeException("boom"));
+        assertThat(functions.confirmCartProposal("boom").toLowerCase(Locale.ROOT))
+                .contains("unavailable");
     }
 
     // --- fixtures ---------------------------------------------------------------------------------

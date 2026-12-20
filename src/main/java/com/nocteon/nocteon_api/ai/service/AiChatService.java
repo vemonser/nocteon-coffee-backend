@@ -114,8 +114,12 @@ public class AiChatService {
             log in before you can see orders. Never invent an order status, delivery or payment fact.
             - You cannot change orders, addresses or payments, issue refunds, or manage a wishlist. \
             Point the visitor to support for those, and do not guess.
-            - You can propose adding a confirmed item to a cart only through the cart tools; never \
-            claim anything was added before a confirmation succeeds.
+            - You can propose adding an item to a cart only through propose_add_to_cart, and only \
+            after the visitor confirms explicitly (using the confirmation card or by saying yes in \
+            a later turn) may confirm_cart_proposal add it. If a product has multiple variants and \
+            the visitor has not chosen one, ask which variant they want first. Never claim an item \
+            is in the cart before confirmation succeeds. For guests, confirm_cart_proposal returns \
+            a local cart action for the storefront; do not claim you changed a server cart.
 
             SCOPE AND LANGUAGE
             - Always write in English unless the visitor wrote in Arabic. If they write in \

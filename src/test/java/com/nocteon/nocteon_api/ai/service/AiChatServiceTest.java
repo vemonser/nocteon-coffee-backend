@@ -26,6 +26,7 @@ import com.nocteon.nocteon_api.ai.config.AiProperties;
 import com.nocteon.nocteon_api.ai.dto.response.ChatResponse;
 import com.nocteon.nocteon_api.ai.exception.AiUnavailableException;
 import com.nocteon.nocteon_api.brewingMethod.repository.BrewingMethodRepository;
+import com.nocteon.nocteon_api.cart.proposal.CartProposalService;
 import com.nocteon.nocteon_api.order.service.CustomerOrderLookup;
 import com.nocteon.nocteon_api.product.dto.response.ProductCardResponse;
 import com.nocteon.nocteon_api.product.entity.Product;
@@ -82,6 +83,7 @@ class AiChatServiceTest {
     @Mock private ProductBrewingMethodRepository productBrewingMethodRepository;
     @Mock private StorePolicyRepository storePolicyRepository;
     @Mock private CustomerOrderLookup customerOrderLookup;
+    @Mock private CartProposalService cartProposalService;
     @Mock private TransactionOperations transactions;
 
     private MessageSource messageSource;
@@ -111,7 +113,8 @@ class AiChatServiceTest {
                 new ProductCardBuilder(productRepository, productResponseMapper, transactions),
                 new BrewingSuitabilityService(brewingMethodRepository, productBrewingMethodRepository),
                 new StorePolicyLookupService(storePolicyRepository),
-                customerOrderLookup));
+                customerOrderLookup,
+                cartProposalService));
 
         service = new AiChatService(chatModel, sessionStore, functions, properties, messageSource);
     }
@@ -443,7 +446,8 @@ class AiChatServiceTest {
         assertThat(registered).containsExactlyInAnyOrder(
                 "search_products", "get_product_details", "get_brewing_guide",
                 "find_products_for_brewing_method", "get_store_policy",
-                "get_my_orders", "get_order_status");
+                "get_my_orders", "get_order_status",
+                "propose_add_to_cart", "confirm_cart_proposal");
         assertThat(AiChatService.SYSTEM_PROMPT)
                 .contains("search_products")
                 .contains("get_product_details")
@@ -451,7 +455,9 @@ class AiChatServiceTest {
                 .contains("find_products_for_brewing_method")
                 .contains("get_store_policy")
                 .contains("get_my_orders")
-                .contains("get_order_status");
+                .contains("get_order_status")
+                .contains("propose_add_to_cart")
+                .contains("confirm_cart_proposal");
     }
 
     /**
