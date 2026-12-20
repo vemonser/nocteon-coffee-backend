@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -22,6 +23,7 @@ import com.nocteon.nocteon_api.codsettlement.dto.response.CodSettlementResponse;
 import com.nocteon.nocteon_api.codsettlement.entity.CodSettlementBatch;
 import com.nocteon.nocteon_api.codsettlement.entity.CodSettlementItem;
 import com.nocteon.nocteon_api.codsettlement.enums.CodSettlementStatus;
+import com.nocteon.nocteon_api.codsettlement.exception.CodSettlementConflictException;
 import com.nocteon.nocteon_api.codsettlement.exception.CodSettlementNotFoundException;
 import com.nocteon.nocteon_api.codsettlement.exception.CodSettlementNotResolvableException;
 import com.nocteon.nocteon_api.codsettlement.exception.DuplicateCodSettlementReferenceException;
@@ -86,27 +88,44 @@ public class CodSettlementService {
                 ? CodSettlementStatus.MATCHED
                 : CodSettlementStatus.DISCREPANCY;
 
-        CodSettlementBatch batch = batchRepository.saveAndFlush(CodSettlementBatch.builder()
-                .courier(request.getCourier().trim())
-                .reference(reference)
-                .periodStart(request.getPeriodStart())
-                .periodEnd(request.getPeriodEnd())
-                .expectedAmount(expected)
-                .collectedAmount(collected)
-                .courierFee(request.getCourierFee())
-                .differenceAmount(difference)
-                .status(status)
-                .notes(request.getNotes() == null ? null : request.getNotes().trim())
-                .createdBy(actor)
-                .build());
+        CodSettlementBatch batch;
+        try {
+            batch = batchRepository.saveAndFlush(CodSettlementBatch.builder()
+                    .courier(request.getCourier().trim())
+                    .reference(reference)
+                    .periodStart(request.getPeriodStart())
+                    .periodEnd(request.getPeriodEnd())
+                    .expectedAmount(expected)
+                    .collectedAmount(collected)
+                    .courierFee(request.getCourierFee())
+                    .differenceAmount(difference)
+                    .status(status)
+                    .notes(request.getNotes() == null ? null : request.getNotes().trim())
+                    .createdBy(actor)
+                    .build());
+        } catch (DataIntegrityViolationException ex) {
+            String root = ex.getRootCause() != null && ex.getRootCause().getMessage() != null
+                    ? ex.getRootCause().getMessage().toLowerCase(java.util.Locale.ROOT)
+                    : "";
+            if (root.contains("reference")) {
+                throw new DuplicateCodSettlementReferenceException();
+            }
+            throw new CodSettlementConflictException();
+        }
 
-        List<CodSettlementItem> items = orders.stream()
-                .map(order -> itemRepository.save(CodSettlementItem.builder()
-                        .batch(batch)
-                        .order(order)
-                        .expectedAmount(order.getTotalAmount())
-                        .build()))
-                .toList();
+        List<CodSettlementItem> items = new java.util.ArrayList<>(orders.size());
+        for (Order order : orders) {
+            items.add(CodSettlementItem.builder()
+                    .batch(batch)
+                    .order(order)
+                    .expectedAmount(order.getTotalAmount())
+                    .build());
+        }
+        try {
+            items = itemRepository.saveAllAndFlush(items);
+        } catch (DataIntegrityViolationException ex) {
+            throw new CodSettlementConflictException();
+        }
 
         auditCreated(batch, items.size(), actor);
         return toResponse(batch, items);

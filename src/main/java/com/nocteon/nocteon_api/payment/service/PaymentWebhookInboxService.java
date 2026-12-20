@@ -83,6 +83,7 @@ public class PaymentWebhookInboxService {
                 .rawPayload(rawBody == null ? "" : rawBody)
                 .status(WebhookInboxStatus.FAILED)
                 .errorMessage(error)
+                .processedAt(Instant.now())
                 .replayCount(0)
                 .receivedAt(Instant.now())
                 .build());
@@ -98,14 +99,18 @@ public class PaymentWebhookInboxService {
     public PaymentWebhookResult replay(Long id) {
         PaymentWebhookEvent event = repository.findById(id)
                 .orElseThrow(PaymentWebhookEventNotFoundException::new);
+        store.markReplayStarted(id, Instant.now());
         PaymobCallbackRequest payload;
         try {
             payload = objectMapper.readValue(event.getRawPayload(), PaymobCallbackRequest.class);
+            if (payload == null) {
+                store.markResult(id, WebhookInboxStatus.FAILED, null, "Stored payload was JSON null");
+                throw new InvalidWebhookPayloadException();
+            }
         } catch (JsonProcessingException ex) {
             store.markResult(id, WebhookInboxStatus.FAILED, null, "Invalid stored JSON: " + ex.getOriginalMessage());
             throw new InvalidWebhookPayloadException();
         }
-        store.markReplayStarted(id, Instant.now());
         return process(event, payload);
     }
 

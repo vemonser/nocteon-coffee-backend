@@ -32,10 +32,9 @@ public class PaymentWebhookInboxStore {
 
     @Transactional
     public void markReplayStarted(Long id, Instant at) {
-        PaymentWebhookEvent event = repository.findById(id).orElseThrow();
-        event.setReplayCount(event.getReplayCount() + 1);
-        event.setLastReplayedAt(at);
-        repository.save(event);
+        if (repository.markReplayStarted(id, at) == 0) {
+            throw new com.nocteon.nocteon_api.payment.exception.PaymentWebhookEventNotFoundException();
+        }
     }
 
     @Transactional
