@@ -50,6 +50,9 @@ class OrderRefundServiceTest {
     @org.mockito.Mock
     private com.nocteon.nocteon_api.audit.service.AuditLogService auditLogService;
 
+    @Mock
+    private com.nocteon.nocteon_api.monitoring.metrics.PaymentMetrics paymentMetrics;
+
     @InjectMocks
     private OrderRefundService orderRefundService;
 

@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.nocteon.nocteon_api.monitoring.metrics.PaymentMetrics;
 import com.nocteon.nocteon_api.order.entity.Order;
 import com.nocteon.nocteon_api.order.entity.OrderItem;
 import com.nocteon.nocteon_api.order.dto.request.UpdateOrderStatusRequest;
@@ -40,6 +41,7 @@ public class UnpaidOrderExpiryService {
     private final ProductVariantRepository variantRepository;
     private final PaymentRepository paymentRepository;
     private final PromoCodeService promoCodeService;
+    private final PaymentMetrics paymentMetrics;
 
     @Value("${application.orders.unpaid-timeout-minutes:30}")
     private long unpaidTimeoutMinutes;
@@ -89,6 +91,7 @@ public class UnpaidOrderExpiryService {
                     order.getId(), order.getItems().size());
         }
 
+        paymentMetrics.unpaidOrdersExpired(expired.size());
         return expired.size();
     }
 }

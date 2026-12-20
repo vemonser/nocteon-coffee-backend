@@ -141,6 +141,8 @@ class LatePaymentCaptureIntegrationTest {
                     "delete from notifications where entity_type = 'order' and entity_id = ?", orderId);
             jdbcTemplate.update(
                     "delete from audit_logs where entity_type = 'Order' and entity_id = ?", orderId);
+            jdbcTemplate.update("delete from system_alerts where type = 'LATE_PAYMENT_CAPTURE' "
+                    + "and context like ?", "%\"orderId\":" + orderId + ",%");
             jdbcTemplate.update("delete from order_status_history where order_id = ?", orderId);
             jdbcTemplate.update("delete from payments where order_id = ?", orderId);
             jdbcTemplate.update("delete from orders where id = ?", orderId);
@@ -204,6 +206,14 @@ class LatePaymentCaptureIntegrationTest {
                 Integer.class, order.getId());
         assertThat(auditRows)
                 .as("an operator can query the late capture; a log line alone is not enough")
+                .isEqualTo(1);
+
+        Integer alertRows = jdbcTemplate.queryForObject(
+                "select count(*) from system_alerts where type = 'LATE_PAYMENT_CAPTURE' "
+                        + "and context like ?",
+                Integer.class, "%\"orderId\":" + order.getId() + ",%");
+        assertThat(alertRows)
+                .as("the same fact reaches the operational alert stream and dashboard")
                 .isEqualTo(1);
 
         String metadata = jdbcTemplate.queryForObject(

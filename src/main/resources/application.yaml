@@ -315,6 +315,12 @@ nocteon:
     # Hours of inactivity before a cart is considered abandoned. Default 24h.
     # Used by both the dashboard status calculation and the abandoned-cart mail job.
     abandoned-cart-hours: ${ABANDONED_CART_HOURS:24}
+  monitoring:
+    # Slack-compatible incoming webhook for operational alerts. Blank keeps
+    # alerts in logs, system_alerts and /api/dashboard/alerts only.
+    alert-webhook-url: ${ALERT_WEBHOOK_URL:}
+    # Per alert type + dedupe key suppression window.
+    alert-cooldown: ${ALERT_COOLDOWN:5m}
 
 application:
   paymob:
@@ -369,7 +375,16 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
+  prometheus:
+    metrics:
+      export:
+        # Boot 4 disables metric exporters through the default export gate;
+        # opt Prometheus in explicitly so /actuator/prometheus exists.
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
   health:
     # SMTP credentials and reachability are an OPS alert, not a platform
     # health check: a bad mail password once turned /actuator/health into 503

@@ -29,6 +29,26 @@ public class AsyncConfig {
         return executor;
     }
 
+    /**
+     * Alert webhook delivery. Never uses CallerRunsPolicy: a full queue must
+     * not run a slow external HTTP POST on the request thread. Alerts are
+     * already persisted durably, so rejecting a delivery task is safe and
+     * {@code AlertService} logs the rejection.
+     */
+    @Bean("alertTaskExecutor")
+    public Executor alertTaskExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(1);
+        executor.setMaxPoolSize(2);
+        executor.setQueueCapacity(50);
+        executor.setThreadNamePrefix("alert-");
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(10);
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+        executor.initialize();
+        return executor;
+    }
+
     @Bean("emailTaskExecutor")
     public Executor emailTaskExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();

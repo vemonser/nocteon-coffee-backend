@@ -50,6 +50,8 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import com.nocteon.nocteon_api.NocteonApiApplication;
 import com.nocteon.nocteon_api.address.entity.Address;
 import com.nocteon.nocteon_api.address.repository.AddressRepository;
@@ -128,6 +130,8 @@ class OnlinePaymentFlowIntegrationTest {
     private UnpaidOrderExpiryService expiryService;
     @Autowired
     private OrderService orderService;
+    @Autowired
+    private MeterRegistry meterRegistry;
 
     @MockitoSpyBean
     private PaymentService paymentService;
@@ -270,6 +274,7 @@ class OnlinePaymentFlowIntegrationTest {
                 eq(EmailType.ORDER_CONFIRMATION),
                 argThat(params -> String.valueOf(params.get("orderUrl"))
                         .endsWith("/account/orders/" + orderId)));
+        assertThat(counter("nocteon.payment.checkouts", "method", "ONLINE")).isGreaterThanOrEqualTo(1.0);
 
         // 2. Page refresh while payment is still pending → orders/me + order detail show PENDING
         mockMvc.perform(get("/api/orders/me").with(user(UserPrincipal.create(customer))))
@@ -289,6 +294,7 @@ class OnlinePaymentFlowIntegrationTest {
                 .andExpect(jsonPath("$.data.paymentUrl")
                         .value("https://pay.test/checkout/" + orderId + "/1"));
         assertThat(paymentRepository.findByOrderIdOrderByAttemptNumberAsc(orderId)).hasSize(1);
+        assertThat(counter("nocteon.payment.retries", "result", "reused")).isGreaterThanOrEqualTo(1.0);
 
         // Re-posting checkout from a refreshed page is refused by the empty cart.
         mockMvc.perform(post("/api/orders")
@@ -306,6 +312,7 @@ class OnlinePaymentFlowIntegrationTest {
         assertThat(paymentRepository.findById(attempt1.getId()).orElseThrow().getStatus())
                 .isEqualTo(PaymentStatus.FAILED);
         assertThat(stockAndReserved()).containsExactly(2, 1);
+        assertThat(counter("nocteon.payment.webhooks", "outcome", "failed")).isGreaterThanOrEqualTo(1.0);
         assertThat(awaitEmailStatus(orderId, EmailType.PAYMENT_FAILED)).isEqualTo("SENT");
         assertThat(jdbcTemplate.queryForObject(
                 "select count(*) from email_log where related_entity_type = 'ORDER' "
@@ -357,6 +364,7 @@ class OnlinePaymentFlowIntegrationTest {
         assertThat(attempt2.getAttemptNumber()).isEqualTo(2);
         assertThat(attempt2.getStatus()).isEqualTo(PaymentStatus.PENDING);
         assertThat(orderPaymentStatus(orderId)).isEqualTo(PaymentStatus.PENDING);
+        assertThat(counter("nocteon.payment.retries", "result", "new")).isGreaterThanOrEqualTo(1.0);
         assertThat(jdbcTemplate.queryForObject(
                 "select payment_attempt_at > now() - interval '5 minutes' from orders where id = ?",
                 Boolean.class, orderId))
@@ -395,6 +403,7 @@ class OnlinePaymentFlowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.data.paymentStatus").value("PAID"));
+        assertThat(counter("nocteon.payment.webhooks", "outcome", "success")).isGreaterThanOrEqualTo(1.0);
         assertThat(awaitEmailStatus(orderId, EmailType.PAYMENT_SUCCESS)).isEqualTo("SENT");
         assertThat(jdbcTemplate.queryForObject(
                 "select count(*) from email_log where related_entity_type = 'ORDER' "
@@ -422,6 +431,7 @@ class OnlinePaymentFlowIntegrationTest {
                 "select count(*) from order_status_history where order_id = ? and to_status = 'CONFIRMED'",
                 Integer.class, orderId))
                 .isEqualTo(1);
+        assertThat(counter("nocteon.payment.webhooks", "outcome", "duplicate")).isGreaterThanOrEqualTo(1.0);
     }
 
     @Test
@@ -608,6 +618,11 @@ class OnlinePaymentFlowIntegrationTest {
         return jdbcTemplate.queryForObject(
                 "select stock_quantity, reserved_quantity from product_variants where id = ?",
                 (rs, rowNum) -> List.of(rs.getInt(1), rs.getInt(2)), variant.getId());
+    }
+
+    private double counter(String name, String tagKey, String tagValue) {
+        Counter counter = meterRegistry.find(name).tag(tagKey, tagValue).counter();
+        return counter == null ? 0.0 : counter.count();
     }
 
     private String awaitEmailStatus(long orderId, EmailType type) throws InterruptedException {

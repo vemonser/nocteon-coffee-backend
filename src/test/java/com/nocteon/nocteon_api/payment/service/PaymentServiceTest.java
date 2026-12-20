@@ -32,6 +32,8 @@ import static org.mockito.Mockito.*;
 class PaymentServiceTest {
 
     @Mock private PaymentRepository paymentRepository;
+    @Mock private com.nocteon.nocteon_api.monitoring.metrics.PaymentMetrics paymentMetrics;
+    @Mock private com.nocteon.nocteon_api.monitoring.service.AlertService alertService;
 
     @InjectMocks
     private PaymentService paymentService;

@@ -42,6 +42,8 @@ class PaymentGatewayFailureTest {
     @Mock private ApplicationEventPublisher eventPublisher;
     @Mock private AuditLogService auditLogService;
     @Mock private PromoCodeService promoCodeService;
+    @Mock private com.nocteon.nocteon_api.monitoring.metrics.PaymentMetrics paymentMetrics;
+    @Mock private com.nocteon.nocteon_api.monitoring.service.AlertService alertService;
 
     @InjectMocks
     private PaymentService paymentService;

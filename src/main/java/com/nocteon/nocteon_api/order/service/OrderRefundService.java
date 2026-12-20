@@ -13,6 +13,7 @@ import com.nocteon.nocteon_api.audit.service.AuditLogService;
 import com.nocteon.nocteon_api.common.exception.notFound.OrderNotFoundException;
 import com.nocteon.nocteon_api.common.security.ActorResolver;
 import com.nocteon.nocteon_api.common.security.AuditActor;
+import com.nocteon.nocteon_api.monitoring.metrics.PaymentMetrics;
 import com.nocteon.nocteon_api.order.dto.request.CreateRefundRequest;
 import com.nocteon.nocteon_api.order.dto.response.OrderRefundResponse;
 import com.nocteon.nocteon_api.order.entity.Order;
@@ -54,6 +55,7 @@ public class OrderRefundService {
         private final PaymentRepository paymentRepository;
         private final PaymentService paymentService;
         private final AuditLogService auditLogService;
+        private final PaymentMetrics paymentMetrics;
 
         /**
          * Record a refund.
@@ -156,6 +158,7 @@ public class OrderRefundService {
                                 request.getReason(),
                                 actor,
                                 gatewayReference));
+                paymentMetrics.refund(refund.isManual());
 
                 PaymentStatus paymentStatusBefore = order.getPaymentStatus();
                 // Only a FULL refund closes the order as REFUNDED. A partial refund

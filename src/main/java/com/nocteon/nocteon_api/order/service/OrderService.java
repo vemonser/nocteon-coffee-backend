@@ -23,6 +23,7 @@ import com.nocteon.nocteon_api.common.exception.payment.OrderNotPayableException
 import com.nocteon.nocteon_api.common.exception.product.CartEmptyException;
 import com.nocteon.nocteon_api.common.exception.product.InsufficientStockException;
 import com.nocteon.nocteon_api.mail.event.OrderPlacedEvent;
+import com.nocteon.nocteon_api.monitoring.metrics.PaymentMetrics;
 import com.nocteon.nocteon_api.notifications.event.OrderCreatedEvent;
 import com.nocteon.nocteon_api.order.dto.request.CreateOrderRequest;
 import com.nocteon.nocteon_api.order.dto.response.OrderPaymentResponse;
@@ -67,6 +68,7 @@ public class OrderService {
         private final InventoryMovementService inventoryService;
         private final PaymentService paymentService;
         private final com.nocteon.nocteon_api.payment.repository.PaymentRepository paymentRepository;
+        private final PaymentMetrics paymentMetrics;
         private final PromoCodeService promoCodeService;
         private final ApplicationEventPublisher eventPublisher;
         private final StoreSettingsService storeSettingsService;
@@ -235,6 +237,7 @@ public class OrderService {
                 if (request.getPaymentMethod() == PaymentMethod.CASH_ON_DELIVERY) {
                         log.info("COD Order {} created and confirmed for user {}", order.getId(),
                                         principal.getUserId());
+                        paymentMetrics.checkout(PaymentMethod.CASH_ON_DELIVERY);
 
                         return OrderPaymentResponse.builder()
                                         .orderId(order.getId())
@@ -249,6 +252,7 @@ public class OrderService {
 
                 String paymentUrl = paymentService.initiatePayment(
                                 order, firstName, lastName, principal.getUser().getEmail(), address.getPhone());
+                paymentMetrics.checkout(PaymentMethod.ONLINE);
 
                 log.info("Order {} created for user {}", order.getId(), principal.getUserId());
 
@@ -293,6 +297,7 @@ public class OrderService {
                         order.setPaymentStatus(PaymentStatus.PENDING);
                         order.setPaymentAttemptAt(Instant.now());
                         orderRepository.save(order);
+                        paymentMetrics.retry(true);
                         return OrderPaymentResponse.builder()
                                         .orderId(order.getId())
                                         .total(order.getTotalAmount())
@@ -318,6 +323,7 @@ public class OrderService {
                                 lastName,
                                 principal.getUser().getEmail(),
                                 address.getPhone());
+                paymentMetrics.retry(false);
 
                 log.info("Payment retry initiated for order {} by user {}", order.getId(), principal.getUserId());
 

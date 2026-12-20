@@ -17,6 +17,8 @@ class AsyncConfigTest {
                 .isInstanceOf(ThreadPoolExecutor.CallerRunsPolicy.class);
         assertThat(rejectionPolicyOf(config.notificationTaskExecutor()))
                 .isInstanceOf(ThreadPoolExecutor.CallerRunsPolicy.class);
+        assertThat(rejectionPolicyOf(config.alertTaskExecutor()))
+                .isInstanceOf(ThreadPoolExecutor.AbortPolicy.class);
     }
 
     private static Object rejectionPolicyOf(Object executor) {

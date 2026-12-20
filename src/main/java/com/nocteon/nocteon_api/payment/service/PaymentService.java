@@ -27,6 +27,10 @@ import org.springframework.web.client.RestTemplate;
 import com.nocteon.nocteon_api.audit.enums.AuditAction;
 import com.nocteon.nocteon_api.audit.service.AuditLogService;
 import com.nocteon.nocteon_api.common.exception.notFound.OrderNotFoundException;
+import com.nocteon.nocteon_api.monitoring.enums.AlertSeverity;
+import com.nocteon.nocteon_api.monitoring.enums.AlertType;
+import com.nocteon.nocteon_api.monitoring.metrics.PaymentMetrics;
+import com.nocteon.nocteon_api.monitoring.service.AlertService;
 import com.nocteon.nocteon_api.notifications.event.LatePaymentCapturedEvent;
 import com.nocteon.nocteon_api.notifications.event.PaymentFailedEvent;
 import com.nocteon.nocteon_api.notifications.event.PaymentSucceededEvent;
@@ -77,6 +81,8 @@ public class PaymentService {
     private final AuditLogService auditLogService;
     private final PromoCodeService promoCodeService;
     private final OrderStatusHistoryRepository historyRepository;
+    private final PaymentMetrics paymentMetrics;
+    private final AlertService alertService;
 
     @Transactional
     public String initiatePayment(Order order, String firstName,
@@ -109,6 +115,7 @@ public class PaymentService {
         payment.setProviderOrderId(providerOrderId);
         payment.setPaymentUrl(paymentUrl);
         paymentRepository.save(payment);
+        paymentMetrics.paymentAttemptCreated();
 
         return paymentUrl;
     }
@@ -120,11 +127,24 @@ public class PaymentService {
 
         if (txn == null) {
             log.warn("Webhook payload missing 'obj'");
+            paymentMetrics.webhookOutcome(PaymentMetrics.WebhookOutcome.MISSING_PAYLOAD);
             return;
         }
 
+        String txnId = txn.getId() == null ? "unknown" : txn.getId().toString();
+
         if (!verifyHmac(txn, hmac)) {
             log.warn("Invalid HMAC for payment callback, transaction id: {}", txn.getId());
+            paymentMetrics.webhookOutcome(PaymentMetrics.WebhookOutcome.INVALID_HMAC);
+            Map<String, Object> context = new LinkedHashMap<>();
+            context.put("transactionId", txnId);
+            context.put("hmacProvided", hmac != null && !hmac.isBlank());
+            alertService.raise(
+                    AlertType.WEBHOOK_INVALID_HMAC,
+                    AlertSeverity.WARNING,
+                    "Payment webhook failed HMAC verification",
+                    "payment-webhook",
+                    context);
             return;
         }
 
@@ -134,6 +154,7 @@ public class PaymentService {
 
         if (providerOrderId == null) {
             log.warn("Webhook missing order id");
+            paymentMetrics.webhookOutcome(PaymentMetrics.WebhookOutcome.MISSING_ORDER);
             return;
         }
 
@@ -143,6 +164,16 @@ public class PaymentService {
 
         if (payment == null) {
             log.warn("Payment not found for provider order: {}", providerOrderId);
+            paymentMetrics.webhookOutcome(PaymentMetrics.WebhookOutcome.UNKNOWN_PAYMENT);
+            Map<String, Object> context = new LinkedHashMap<>();
+            context.put("providerOrderId", providerOrderId);
+            context.put("transactionId", txnId);
+            alertService.raise(
+                    AlertType.WEBHOOK_UNKNOWN_PAYMENT,
+                    AlertSeverity.WARNING,
+                    "Signed payment webhook referenced an unknown provider order",
+                    providerOrderId,
+                    context);
             return;
         }
 
@@ -154,22 +185,39 @@ public class PaymentService {
                         != payment.getAmount().multiply(BigDecimal.valueOf(100)).longValue()) {
             log.warn("Webhook amount {} does not match payment {} amount {}; ignoring",
                     txn.getAmountCents(), payment.getId(), payment.getAmount());
+            paymentMetrics.webhookOutcome(PaymentMetrics.WebhookOutcome.AMOUNT_MISMATCH);
+            Map<String, Object> context = new LinkedHashMap<>();
+            context.put("paymentId", payment.getId());
+            context.put("providerOrderId", providerOrderId);
+            context.put("transactionId", txnId);
+            context.put("expectedAmountCents",
+                    payment.getAmount().multiply(BigDecimal.valueOf(100)).longValue());
+            context.put("receivedAmountCents", txn.getAmountCents());
+            alertService.raise(
+                    AlertType.WEBHOOK_AMOUNT_MISMATCH,
+                    AlertSeverity.CRITICAL,
+                    "Payment webhook amount did not match the payment row",
+                    providerOrderId,
+                    context);
             return;
         }
 
         if (payment.getStatus() == PaymentStatus.PAID) {
             log.info("Payment {} already processed with status {}, ignoring duplicate webhook",
                     payment.getId(), payment.getStatus());
+            paymentMetrics.webhookOutcome(PaymentMetrics.WebhookOutcome.DUPLICATE);
             return;
         }
         if (payment.getStatus() == PaymentStatus.FAILED && !txn.isSuccess()) {
             log.info("Payment {} already failed, ignoring duplicate failure webhook", payment.getId());
+            paymentMetrics.webhookOutcome(PaymentMetrics.WebhookOutcome.DUPLICATE);
             return;
         }
         // A pending callback is not a failure: the buyer may still pay, and
         // cancelling here released stock for a sale that can still happen.
         if (!txn.isSuccess() && txn.isPending()) {
             log.info("Payment {} is still pending at the gateway; no state change", payment.getId());
+            paymentMetrics.webhookOutcome(PaymentMetrics.WebhookOutcome.PENDING);
             return;
         }
 
@@ -181,6 +229,7 @@ public class PaymentService {
         boolean orderTerminal = order.getStatus() == OrderStatus.CANCELLED
                 || order.getStatus() == OrderStatus.DELIVERED;
         PaymentStatus orderPaymentStatusBefore = order.getPaymentStatus();
+        PaymentMetrics.WebhookOutcome outcome;
 
         if (txn.isSuccess()) {
             payment.setStatus(PaymentStatus.PAID);
@@ -200,17 +249,21 @@ public class PaymentService {
                 auditLateCapture(order, payment, orderPaymentStatusBefore);
                 eventPublisher.publishEvent(new LatePaymentCapturedEvent(
                         order.getId(), payment.getAmount(), order.getStatus().name()));
+                alertLateCapture(order, payment);
                 log.warn("Late success webhook for terminal order {} (status {}). "
                         + "Payment recorded as PAID, order left untouched — ops alerted, refund required.",
                         order.getId(), order.getStatus());
+                outcome = PaymentMetrics.WebhookOutcome.LATE_CAPTURE;
             } else if (orderPaymentStatusBefore == PaymentStatus.PAID) {
                 // Another attempt already captured this order. Record the second
                 // capture and alert; do not move the status or consume stock.
                 auditLateCapture(order, payment, orderPaymentStatusBefore);
                 eventPublisher.publishEvent(new LatePaymentCapturedEvent(
                         order.getId(), payment.getAmount(), order.getStatus().name()));
+                alertLateCapture(order, payment);
                 log.warn("Second capture for order {} on payment {}; refund required",
                         order.getId(), payment.getId());
+                outcome = PaymentMetrics.WebhookOutcome.LATE_CAPTURE;
             } else {
                 // Never regress a manually advanced order. The state machine
                 // owns CONFIRMED -> PROCESSING -> SHIPPED; the payment only
@@ -241,6 +294,7 @@ public class PaymentService {
                 eventPublisher.publishEvent(new PaymentSucceededEvent(order.getId(), payment.getAmount()));
                 eventPublisher.publishEvent(new com.nocteon.nocteon_api.mail.event.PaymentSucceededEvent(
                         order.getId(), payment.getId()));
+                outcome = PaymentMetrics.WebhookOutcome.SUCCESS;
             }
 
         } else {
@@ -262,6 +316,7 @@ public class PaymentService {
                 log.warn("Failure webhook for order {} (status {}, payment {}) — order left untouched",
                         order.getId(), order.getStatus(), orderPaymentStatusBefore);
             }
+            outcome = PaymentMetrics.WebhookOutcome.FAILURE;
         }
 
         if (payment.getStatus() == PaymentStatus.FAILED
@@ -271,9 +326,27 @@ public class PaymentService {
 
         paymentRepository.save(payment);
         orderRepository.save(order);
+        paymentMetrics.webhookOutcome(outcome);
 
         log.info("Payment {} for order {} - status: {}",
                 txn.getId(), order.getId(), payment.getStatus());
+    }
+
+    /** A durable alert for a late/second capture; the audit row stays the legal record. */
+    private void alertLateCapture(Order order, Payment payment) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        context.put("orderId", order.getId());
+        context.put("orderNumber", order.getOrderNumber());
+        context.put("orderStatus", order.getStatus().name());
+        context.put("paymentId", payment.getId());
+        context.put("amount", payment.getAmount());
+        context.put("providerPaymentId", payment.getProviderPaymentId());
+        alertService.raise(
+                AlertType.LATE_PAYMENT_CAPTURE,
+                AlertSeverity.CRITICAL,
+                "Payment captured on an order that cannot be fulfilled normally; refund required",
+                "order:" + order.getId() + ":payment:" + payment.getId(),
+                context);
     }
 
     /**
@@ -391,11 +464,13 @@ public class PaymentService {
                                 }).getBody();
         } catch (RestClientException ex) {
                 log.warn("Paymob refused the refund of payment {}: {}", payment.getId(), ex.getMessage());
+                paymentMetrics.gatewayError("refund");
                 throw new RefundFailedException(
                                 "The payment gateway refused the refund: " + ex.getMessage(), ex);
         }
 
         if (response == null || response.get("id") == null) {
+                paymentMetrics.gatewayError("refund");
                 throw new RefundFailedException("The payment gateway did not accept the refund.");
         }
 
@@ -413,6 +488,7 @@ public class PaymentService {
                 "https://accept.paymob.com/api/auth/tokens", body);
 
         if (response == null || response.get("token") == null) {
+            paymentMetrics.gatewayError("paymob");
             throw new PaymentGatewayException("Paymob did not return an auth token.");
         }
         return (String) response.get("token");
@@ -434,6 +510,7 @@ public class PaymentService {
                 "https://accept.paymob.com/api/ecommerce/orders", body);
 
         if (response == null || response.get("id") == null) {
+            paymentMetrics.gatewayError("paymob");
             throw new PaymentGatewayException("Paymob did not return an order id.");
         }
         return response.get("id").toString();
@@ -473,6 +550,7 @@ public class PaymentService {
                 "https://accept.paymob.com/api/acceptance/payment_keys", body);
 
         if (response == null || response.get("token") == null) {
+            paymentMetrics.gatewayError("paymob");
             throw new PaymentGatewayException("Paymob did not return a payment key.");
         }
         return (String) response.get("token");
@@ -491,6 +569,7 @@ public class PaymentService {
         try {
             return (Map<String, Object>) restTemplate.postForObject(url, body, Map.class);
         } catch (RestClientException ex) {
+            paymentMetrics.gatewayError("paymob");
             throw new PaymentGatewayException("The payment gateway could not be reached.", ex);
         }
     }

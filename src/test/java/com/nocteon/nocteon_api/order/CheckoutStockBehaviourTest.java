@@ -149,6 +149,7 @@ class CheckoutStockBehaviourTest {
         orderService = new OrderService(
                 orderRepository, orderItemRepository, cartRepository, cartItemRepository,
                 addressRepository, variantRepository, inventoryService(), paymentService, paymentRepository,
+                mock(com.nocteon.nocteon_api.monitoring.metrics.PaymentMetrics.class),
                 realPromoCodeService(),
                 eventPublisher(), storeSettingsService, shippingZoneService,
                 new OrderQueryService(orderRepository, paymentRepository,
@@ -161,7 +162,9 @@ class CheckoutStockBehaviourTest {
                 inventoryService(), eventPublisher(),
                 mock(com.nocteon.nocteon_api.audit.service.AuditLogService.class),
                 realPromoCodeService(),
-                mock(com.nocteon.nocteon_api.order.repository.OrderStatusHistoryRepository.class));
+                mock(com.nocteon.nocteon_api.order.repository.OrderStatusHistoryRepository.class),
+                mock(com.nocteon.nocteon_api.monitoring.metrics.PaymentMetrics.class),
+                mock(com.nocteon.nocteon_api.monitoring.service.AlertService.class));
         ReflectionTestUtils.setField(realPaymentService, "hmacSecret", HMAC_SECRET);
 
         expiryService = new com.nocteon.nocteon_api.order.service.UnpaidOrderExpiryService(
@@ -179,7 +182,8 @@ class CheckoutStockBehaviourTest {
                         // reservation is released as before.
                         inventoryService(),
                         realPromoCodeService()),
-                variantRepository, paymentRepository, realPromoCodeService());
+                variantRepository, paymentRepository, realPromoCodeService(),
+                mock(com.nocteon.nocteon_api.monitoring.metrics.PaymentMetrics.class));
 
         // Shared scaffolding: a cheap cart well below the free-shipping line.
         // Lenient: the webhook and promo tests never check out, so they never touch these.

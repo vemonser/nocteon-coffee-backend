@@ -84,7 +84,9 @@ class LatePaymentCaptureBehaviourTest {
         paymentService = new PaymentService(
                 new RestTemplate(), paymentRepository, orderRepository, variantRepository,
                 inventoryService, events::add, auditLogService, promoCodeService,
-                mock(com.nocteon.nocteon_api.order.repository.OrderStatusHistoryRepository.class));
+                mock(com.nocteon.nocteon_api.order.repository.OrderStatusHistoryRepository.class),
+                mock(com.nocteon.nocteon_api.monitoring.metrics.PaymentMetrics.class),
+                mock(com.nocteon.nocteon_api.monitoring.service.AlertService.class));
         ReflectionTestUtils.setField(paymentService, "hmacSecret", HMAC_SECRET);
     }
 
@@ -137,7 +139,8 @@ class LatePaymentCaptureBehaviourTest {
 
         // ── the refund path accepts exactly the state the webhook left ──
         OrderRefundService refundService = new OrderRefundService(
-                orderRepository, refundRepository, paymentRepository, gatewayService, auditLogService);
+                orderRepository, refundRepository, paymentRepository, gatewayService, auditLogService,
+                mock(com.nocteon.nocteon_api.monitoring.metrics.PaymentMetrics.class));
 
         when(paymentRepository.findFirstByOrderIdAndStatusOrderByPaidAtDesc(
                 ORDER_ID, PaymentStatus.PAID))

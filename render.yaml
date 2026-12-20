@@ -166,6 +166,11 @@ services:
         value: https://nocteon-coffee.onrender.com
       - key: CORS_ALLOWED_ORIGINS
         value: https://nocteon-coffee.onrender.com
+      # Optional Slack-compatible incoming webhook. Alerts are always stored in
+      # system_alerts and shown on /api/dashboard/alerts; this forwards them to
+      # chat ops when configured. Left sync: false because it is a secret URL.
+      - key: ALERT_WEBHOOK_URL
+        sync: false
       - key: JAVA_TOOL_OPTIONS
         value: -Xmx384m -Xms256m
 
