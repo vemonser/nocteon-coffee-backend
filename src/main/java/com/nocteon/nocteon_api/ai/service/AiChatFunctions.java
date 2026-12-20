@@ -96,12 +96,16 @@ public class AiChatFunctions {
                     + "Do not name a coffee, an origin or a tasting note. Do not suggest "
                     + "something from memory.";
 
+    static final String BREWING_UNAVAILABLE =
+            "Brewing suitability information is unavailable right now. Tell the visitor you cannot "
+                    + "check brewing compatibility and do not guess; list only the stored methods if asked.";
+
     /**
      * Slugs returned by {@code search_products} while serving the turn this instance was minted
      * for.
      *
      * <p>Per-instance and never shared: the Spring-managed bean exists only to mint per-turn
-     * instances through {@link #newTurn()}.
+     * instances through {@link #newTurn(AiTurnContext)}.
      */
     private final List<String> citedSlugs = new ArrayList<>();
 
@@ -109,6 +113,8 @@ public class AiChatFunctions {
     private final CoffeeFactSheet factSheet;
     private final BrewingGuideLookup brewingGuides;
     private final ProductCardBuilder cards;
+    private final BrewingSuitabilityService brewingSuitability;
+    private AiTurnContext context;
 
     /**
      * Mints an instance for one conversation turn.
@@ -116,10 +122,13 @@ public class AiChatFunctions {
      * <p>Called by {@code AiChatService} before it builds the {@code ChatClient}, so the tool
      * object handed to Spring AI — and therefore the slug collector the service reads afterwards —
      * belongs to exactly one request. The collaborators are stateless and are shared; only the
-     * collector is per-turn.
+     * collector and the turn context are per-turn.
      */
-    public AiChatFunctions newTurn() {
-        return new AiChatFunctions(catalogSearch, factSheet, brewingGuides, cards);
+    public AiChatFunctions newTurn(AiTurnContext context) {
+        AiChatFunctions turn = new AiChatFunctions(
+                catalogSearch, factSheet, brewingGuides, cards, brewingSuitability);
+        turn.context = context;
+        return turn;
     }
 
     /**
@@ -250,9 +259,11 @@ public class AiChatFunctions {
     @Tool(name = "get_product_details",
             description = """
                     Read the catalog facts for one coffee: name, origin, farm, roast, process, \
-                    variety, tasting notes, price range and availability. Call this before \
-                    describing any specific coffee. Its answer is the only trustworthy source for \
-                    that coffee's price and stock — repeat it, never restate it from memory.""")
+                    variety, tasting notes, brewing suitability labels, active purchase variants \
+                    (variantId, options, price, stock), price range and availability. Call this \
+                    before describing any specific coffee or proposing a cart item. Its answer is \
+                    the only trustworthy source for that coffee's price, variants and stock — \
+                    repeat it, never restate it from memory, and never mention numeric scores.""")
     public String getProductDetails(
             @ToolParam(description = "The product slug exactly as returned by search_products")
             String slug) {
@@ -303,6 +314,32 @@ public class AiChatFunctions {
             log.warn("Brewing guide unavailable for method {}, reporting nothing: {}",
                     method, e.getMessage());
             return BrewingGuideLookup.UNKNOWN_BREWING_METHOD;
+        }
+    }
+
+    @Tool(name = "find_products_for_brewing_method",
+            description = """
+                    Find catalog coffees suitable for a brewing method or machine type (Turkish, \
+                    Moka Pot, Filter, V60, Espresso, French Press and others). Returns ranked \
+                    product slugs with customer-facing suitability labels, never numeric scores. \
+                    Call this whenever the visitor names their brewing method or machine. Quote \
+                    slugs verbatim; if the method is unknown, list only the returned stored \
+                    methods and do not guess.""")
+    public String findProductsForBrewingMethod(
+            @ToolParam(description = "The brewing method or machine type, e.g. 'turkish', 'moka-pot', "
+                    + "'filter', 'v60', 'espresso', or the visitor's Arabic/English wording")
+            String method,
+            @ToolParam(description = "How many coffees to consider, 1 to 8")
+            Integer limit) {
+
+        try {
+            BrewingSuitabilityService.BrewingMatches matches = brewingSuitability.matchesFor(method, limit);
+            citedSlugs.addAll(matches.slugs());
+            return matches.text();
+        } catch (Exception e) {
+            log.warn("Brewing suitability unavailable for method {}, reporting nothing: {}",
+                    method, e.getMessage());
+            return BREWING_UNAVAILABLE;
         }
     }
 

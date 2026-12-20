@@ -30,11 +30,13 @@ import com.nocteon.nocteon_api.product.dto.response.ProductCardResponse;
 import com.nocteon.nocteon_api.product.entity.Product;
 import com.nocteon.nocteon_api.product.enums.ProductType;
 import com.nocteon.nocteon_api.product.mapper.ProductResponseMapper;
+import com.nocteon.nocteon_api.product.repository.ProductBrewingMethodRepository;
 import com.nocteon.nocteon_api.product.repository.ProductRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -75,6 +77,7 @@ class AiChatServiceTest {
     @Mock private ProductRepository productRepository;
     @Mock private ProductResponseMapper productResponseMapper;
     @Mock private BrewingMethodRepository brewingMethodRepository;
+    @Mock private ProductBrewingMethodRepository productBrewingMethodRepository;
     @Mock private TransactionOperations transactions;
 
     private MessageSource messageSource;
@@ -97,11 +100,12 @@ class AiChatServiceTest {
             return callback.doInTransaction(null);
         });
 
-        lenient().when(functions.newTurn()).thenReturn(new AiChatFunctions(
+        lenient().when(functions.newTurn(any(AiTurnContext.class))).thenReturn(new AiChatFunctions(
                 new CatalogSearch(aiSearchService, productRepository),
                 new CoffeeFactSheet(productRepository, transactions),
                 new BrewingGuideLookup(brewingMethodRepository),
-                new ProductCardBuilder(productRepository, productResponseMapper, transactions)));
+                new ProductCardBuilder(productRepository, productResponseMapper, transactions),
+                new BrewingSuitabilityService(brewingMethodRepository, productBrewingMethodRepository)));
 
         service = new AiChatService(chatModel, sessionStore, functions, properties, messageSource);
     }
@@ -431,11 +435,13 @@ class AiChatServiceTest {
                 .collect(Collectors.toSet());
 
         assertThat(registered).containsExactlyInAnyOrder(
-                "search_products", "get_product_details", "get_brewing_guide");
+                "search_products", "get_product_details", "get_brewing_guide",
+                "find_products_for_brewing_method");
         assertThat(AiChatService.SYSTEM_PROMPT)
                 .contains("search_products")
                 .contains("get_product_details")
-                .contains("get_brewing_guide");
+                .contains("get_brewing_guide")
+                .contains("find_products_for_brewing_method");
     }
 
     /**

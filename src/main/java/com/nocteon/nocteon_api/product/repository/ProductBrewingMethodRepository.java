@@ -16,7 +16,17 @@ public interface ProductBrewingMethodRepository extends JpaRepository<ProductBre
             LEFT JOIN FETCH pbm.product p
             WHERE pbm.brewingMethod.slug = :slug
             """)
-    Page<ProductBrewingMethod> findByBrewingMethodSlug(
+            Page<ProductBrewingMethod> findByBrewingMethodSlug(
+            @Param("slug") String slug,
+            Pageable pageable);
+
+    @Query("""
+            SELECT pbm FROM ProductBrewingMethod pbm
+            JOIN FETCH pbm.product p
+            WHERE pbm.brewingMethod.slug = :slug AND p.isActive = true
+            ORDER BY pbm.score DESC, p.id ASC
+            """)
+    List<ProductBrewingMethod> findRankedActiveByBrewingMethodSlug(
             @Param("slug") String slug,
             Pageable pageable);
 

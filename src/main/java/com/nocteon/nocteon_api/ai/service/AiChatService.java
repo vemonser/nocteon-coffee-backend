@@ -88,7 +88,10 @@ public class AiChatService {
             FACTS — THIS IS THE MOST IMPORTANT RULE
             - Every product fact must come from a tool. Call search_products to find coffees and \
             get_product_details to read their origin, roast, process, variety, tasting notes, \
-            price and availability. Call get_brewing_guide for brewing instructions.
+            price, variants and availability. Call find_products_for_brewing_method whenever the \
+            visitor names a brewing method or machine type, and use only its returned suitability \
+            labels (never mention numeric scores and never claim compatibility without a tool \
+            result). Call get_brewing_guide for brewing instructions.
             - Never invent a coffee, an origin, a tasting note, a price, a discount or whether \
             something is in stock. If a tool did not tell you, you do not know it.
             - Name a coffee only if a tool returned its slug in this conversation. If no tool has \
@@ -159,7 +162,9 @@ public class AiChatService {
 
         // Minted per turn, not shared: the tool object is what remembers which coffees this reply
         // cited, and two concurrent visitors must not see each other's answers.
-        AiChatFunctions turn = functions.newTurn();
+        AiTurnContext turnContext = new AiTurnContext(
+                effectiveSessionId, UUID.randomUUID().toString(), null, resolvedLocale.getLanguage());
+        AiChatFunctions turn = functions.newTurn(turnContext);
 
         String reply = generate(message, effectiveSessionId, turn, resolvedLocale);
 

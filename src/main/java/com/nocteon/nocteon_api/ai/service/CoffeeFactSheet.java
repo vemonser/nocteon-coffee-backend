@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.util.StringUtils;
 
+import com.nocteon.nocteon_api.brewingMethod.entity.BrewingMethodTranslation;
 import com.nocteon.nocteon_api.coffeeVariety.entity.CoffeeVariety;
 import com.nocteon.nocteon_api.coffeeVariety.entity.CoffeeVarietyTranslation;
 import com.nocteon.nocteon_api.farm.entity.Farm;
@@ -21,10 +22,13 @@ import com.nocteon.nocteon_api.origin.entity.Origin;
 import com.nocteon.nocteon_api.origin.entity.OriginTranslation;
 import com.nocteon.nocteon_api.processingMethod.entity.ProcessingMethod;
 import com.nocteon.nocteon_api.processingMethod.entity.ProcessingMethodTranslation;
+import com.nocteon.nocteon_api.product.dto.response.summary.ProductOptionValueSummary;
 import com.nocteon.nocteon_api.product.entity.CoffeeDetails;
 import com.nocteon.nocteon_api.product.entity.Product;
+import com.nocteon.nocteon_api.product.entity.ProductBrewingMethod;
 import com.nocteon.nocteon_api.product.entity.ProductTranslation;
 import com.nocteon.nocteon_api.product.entity.ProductVariant;
+import com.nocteon.nocteon_api.product.mapper.ProductOptionValueMapper;
 import com.nocteon.nocteon_api.product.repository.ProductRepository;
 import com.nocteon.nocteon_api.roastLevel.entity.RoastLevel;
 import com.nocteon.nocteon_api.roastLevel.entity.RoastLevelTranslation;
@@ -134,11 +138,69 @@ public class CoffeeFactSheet {
             facts.append("\nTasting notes: ").append(notes);
         }
 
+        String suitability = brewingSuitability(product, language);
+        if (!suitability.isEmpty()) {
+            facts.append("\nBrewing suitability: ").append(suitability);
+        }
+
+        facts.append("\nVariants:\n").append(variants(product, language));
+
         return facts.append('\n')
                 .append("Price: ").append(price(product))
                 .append(FACT_SEPARATOR)
                 .append("Availability: ").append(availability(product))
                 .toString();
+    }
+
+    private String brewingSuitability(Product product, String language) {
+        if (product.getBrewingMethods() == null || product.getBrewingMethods().isEmpty()) {
+            return "";
+        }
+        return product.getBrewingMethods().stream()
+                .filter(link -> link != null && link.getBrewingMethod() != null)
+                .sorted(Comparator.comparingInt(ProductBrewingMethod::getScore).reversed()
+                        .thenComparing(link -> link.getBrewingMethod().getSlug(),
+                                Comparator.nullsLast(String::compareTo)))
+                .map(link -> {
+                    String methodName = TranslatedNames.nameIn(
+                            link.getBrewingMethod().getTranslations(), language,
+                            BrewingMethodTranslation::getName);
+                    if (!StringUtils.hasText(methodName)) {
+                        methodName = link.getBrewingMethod().getSlug();
+                    }
+                    return methodName + " - " + BrewingSuitability.fromScore(link.getScore()).label();
+                })
+                .distinct()
+                .collect(Collectors.joining(LIST_SEPARATOR));
+    }
+
+    private String variants(Product product, String language) {
+        List<ProductVariant> active = product.getVariants() == null ? List.of()
+                : product.getVariants().stream()
+                        .filter(variant -> variant != null && variant.isActive())
+                        .sorted(Comparator.comparing(ProductVariant::getId,
+                                Comparator.nullsLast(Comparator.naturalOrder())))
+                        .toList();
+        if (active.isEmpty()) {
+            return "none available";
+        }
+        return active.stream()
+                .map(variant -> {
+                    List<ProductOptionValueSummary> summaries =
+                            variant.getOptionValues() == null || variant.getOptionValues().isEmpty()
+                                    ? List.of()
+                                    : ProductOptionValueMapper.buildSummaries(variant, language);
+                    String options = summaries.isEmpty() ? "Standard"
+                            : summaries.stream()
+                                    .map(summary -> summary.getOptionName() + ": " + summary.getValue())
+                                    .collect(Collectors.joining(", "));
+                    String price = variant.getPrice() == null ? "unknown" : variant.getPrice().toPlainString();
+                    return "- variantId=" + variant.getId()
+                            + " | " + options
+                            + " | Price: " + price
+                            + " | Stock: " + variant.getAvailableStock();
+                })
+                .collect(Collectors.joining("\n"));
     }
 
     private String attributes(Product product, String language) {

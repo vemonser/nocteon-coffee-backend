@@ -1,11 +1,13 @@
 package com.nocteon.nocteon_api.ai.service;
 
 import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,11 +30,18 @@ import com.nocteon.nocteon_api.processingMethod.entity.ProcessingMethodTranslati
 import com.nocteon.nocteon_api.product.dto.response.ProductCardResponse;
 import com.nocteon.nocteon_api.product.entity.CoffeeDetails;
 import com.nocteon.nocteon_api.product.entity.Product;
+import com.nocteon.nocteon_api.product.entity.ProductBrewingMethod;
+import com.nocteon.nocteon_api.product.entity.ProductOption;
+import com.nocteon.nocteon_api.product.entity.ProductOptionTranslation;
+import com.nocteon.nocteon_api.product.entity.ProductOptionValue;
+import com.nocteon.nocteon_api.product.entity.ProductOptionValueTranslation;
 import com.nocteon.nocteon_api.product.entity.ProductTranslation;
 import com.nocteon.nocteon_api.product.entity.ProductVariant;
 import com.nocteon.nocteon_api.product.enums.ProductType;
 import com.nocteon.nocteon_api.product.mapper.ProductResponseMapper;
+import com.nocteon.nocteon_api.product.repository.ProductBrewingMethodRepository;
 import com.nocteon.nocteon_api.product.repository.ProductRepository;
+import org.springframework.data.domain.Pageable;
 import com.nocteon.nocteon_api.roastLevel.entity.RoastLevel;
 import com.nocteon.nocteon_api.roastLevel.entity.RoastLevelTranslation;
 import com.nocteon.nocteon_api.tastingNote.entity.TastingNote;
@@ -41,6 +50,7 @@ import com.nocteon.nocteon_api.tastingNote.entity.TastingNoteTranslation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -59,11 +69,13 @@ import static org.mockito.Mockito.when;
 class AiChatFunctionsTest {
 
     private static final String EN = "en";
+    private static final AiTurnContext TURN = new AiTurnContext("s1", "turn-1", null, EN);
 
     @Mock private AiSearchService aiSearchService;
     @Mock private ProductRepository productRepository;
     @Mock private ProductResponseMapper productResponseMapper;
     @Mock private BrewingMethodRepository brewingMethodRepository;
+    @Mock private ProductBrewingMethodRepository productBrewingMethodRepository;
     @Mock private TransactionOperations transactions;
 
     private AiChatFunctions functions;
@@ -89,7 +101,9 @@ class AiChatFunctionsTest {
                 new CatalogSearch(aiSearchService, productRepository),
                 new CoffeeFactSheet(productRepository, transactions),
                 new BrewingGuideLookup(brewingMethodRepository),
-                new ProductCardBuilder(productRepository, productResponseMapper, transactions));
+                new ProductCardBuilder(productRepository, productResponseMapper, transactions),
+                new BrewingSuitabilityService(brewingMethodRepository, productBrewingMethodRepository))
+                .newTurn(TURN);
     }
 
     /** Similarities in the order the vector store returned them, which is not sorted. */
@@ -297,7 +311,7 @@ class AiChatFunctionsTest {
                 .thenReturn(List.of(product(1L, "yirgacheffe")));
 
         functions.searchProducts("fruity", 3);
-        AiChatFunctions otherTurn = functions.newTurn();
+        AiChatFunctions otherTurn = functions.newTurn(TURN);
 
         assertThat(otherTurn.citedSlugs()).isEmpty();
         assertThat(functions.citedSlugs()).containsExactly("yirgacheffe");
@@ -320,7 +334,7 @@ class AiChatFunctionsTest {
         when(productResponseMapper.buildListResponse(any(), any()))
                 .thenReturn(ProductCardResponse.builder().slug("yirgacheffe").build());
 
-        AiChatFunctions otherTurn = functions.newTurn();
+        AiChatFunctions otherTurn = functions.newTurn(TURN);
         otherTurn.searchProducts("fruity", 3);
 
         // The second turn reads through the same repository mock, so it can only resolve if it
@@ -518,7 +532,124 @@ class AiChatFunctionsTest {
         assertThat(functions.cardsFor(List.of("strong"), EN)).isEmpty();
     }
 
+    // --- find_products_for_brewing_method --------------------------------------------------------
+
+    @Test
+    void brewingMethodSearchReturnsRankedSlugsAndLabelsWithoutRawScores() {
+        when(brewingMethodRepository.findBySlugWithTranslations("turkish"))
+                .thenReturn(Optional.of(brewingMethod("turkish", "Turkish", "Guide")));
+        Product first = product(1L, "brazil-mogiana");
+        Product second = product(2L, "colombia-huila");
+        when(productBrewingMethodRepository.findRankedActiveByBrewingMethodSlug(
+                eq("turkish"), any(Pageable.class)))
+                .thenReturn(List.of(link(first, 98), link(second, 80)));
+
+        String result = functions.findProductsForBrewingMethod("قهوة تركي", 3);
+
+        assertThat(result)
+                .contains("1. brazil-mogiana — Excellent match — best for this method")
+                .contains("2. colombia-huila — Very good match")
+                .doesNotContain("98")
+                .doesNotContain("80");
+        assertThat(functions.citedSlugs()).containsExactly("brazil-mogiana", "colombia-huila");
+    }
+
+    @Test
+    void brewingMethodSearchExcludesBelowThresholdAndReportsNoMatch() {
+        when(brewingMethodRepository.findBySlugWithTranslations("turkish"))
+                .thenReturn(Optional.of(brewingMethod("turkish", "Turkish", "Guide")));
+        when(productBrewingMethodRepository.findRankedActiveByBrewingMethodSlug(
+                eq("turkish"), any(Pageable.class)))
+                .thenReturn(List.of(link(product(1L, "weak"), 69)));
+
+        String result = functions.findProductsForBrewingMethod("turkish", 3);
+
+        assertThat(result.toLowerCase(Locale.ROOT)).contains("no catalog coffee");
+        assertThat(functions.citedSlugs()).isEmpty();
+    }
+
+    @Test
+    void brewingMethodSearchListsAvailableMethodsForUnknownMethod() {
+        when(brewingMethodRepository.findBySlugWithTranslations("unknown-method"))
+                .thenReturn(Optional.empty());
+        when(brewingMethodRepository.findAllWithTranslations())
+                .thenReturn(List.of(
+                        brewingMethod("v60", "V60", "Guide"),
+                        brewingMethod("turkish", "Turkish", "Guide")));
+
+        String result = functions.findProductsForBrewingMethod("unknown-method", 3);
+
+        assertThat(result).contains("v60").contains("turkish");
+        assertThat(functions.citedSlugs()).isEmpty();
+    }
+
+    @Test
+    void brewingMethodSearchNeverThrowsWhenRepositoryFails() {
+        when(brewingMethodRepository.findBySlugWithTranslations("turkish"))
+                .thenThrow(new RuntimeException("db down"));
+
+        assertThat(functions.findProductsForBrewingMethod("turkish", 3))
+                .isEqualTo(AiChatFunctions.BREWING_UNAVAILABLE);
+    }
+
+    @Test
+    void productDetailsIncludeActiveVariantsWithVariantIdsAndStock() {
+        Product product = fullCoffee();
+        ProductVariant active = product.getVariants().stream()
+                .filter(v -> v.getId().equals(10L)).findFirst().orElseThrow();
+        ProductOption option = ProductOption.builder()
+                .id(1L)
+                .slug("weight")
+                .translations(new HashSet<>(Set.of(ProductOptionTranslation.builder()
+                        .language(EN).name("Weight").build())))
+                .build();
+        ProductOptionValue value = ProductOptionValue.builder()
+                .id(1L)
+                .option(option)
+                .slug("250g")
+                .translations(new HashSet<>(Set.of(ProductOptionValueTranslation.builder()
+                        .language(EN).value("250g").build())))
+                .build();
+        active.setOptionValues(new HashSet<>(Set.of(value)));
+        ProductVariant retired = ProductVariant.builder()
+                .id(30L).price(new BigDecimal("99")).isActive(false).stockQuantity(9).build();
+        product.getVariants().add(retired);
+        when(productRepository.findBySlug("yirgacheffe")).thenReturn(Optional.of(product));
+
+        String details = functions.getProductDetails("yirgacheffe");
+
+        assertThat(details)
+                .contains("variantId=10")
+                .contains("Weight: 250g")
+                .contains("Stock: 5")
+                .doesNotContain("variantId=30");
+    }
+
+    @Test
+    void productDetailsIncludeSuitabilityLabelsWithoutRawScores() {
+        Product product = fullCoffee();
+        product.getBrewingMethods().add(link(product, 98));
+        when(productRepository.findBySlug("yirgacheffe")).thenReturn(Optional.of(product));
+
+        String details = functions.getProductDetails("yirgacheffe");
+
+        assertThat(details)
+                .contains("Brewing suitability:")
+                .contains("Turkish")
+                .contains("Excellent match")
+                .doesNotContain("98");
+    }
+
     // --- fixtures ---------------------------------------------------------------------------------
+
+    private static ProductBrewingMethod link(Product product, int score) {
+        return ProductBrewingMethod.builder()
+                .id(1L)
+                .product(product)
+                .brewingMethod(brewingMethod("turkish", "Turkish", "Guide"))
+                .score(score)
+                .build();
+    }
 
     private static Product fullCoffee() {
         Product product = product(1L, "yirgacheffe");

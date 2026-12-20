@@ -56,6 +56,13 @@ public interface BrewingMethodRepository extends JpaRepository<BrewingMethod, Lo
 
     Optional<BrewingMethod> findBySlug(String slug);
 
+    @Query("""
+            SELECT DISTINCT b FROM BrewingMethod b
+            LEFT JOIN FETCH b.translations
+            ORDER BY b.slug
+            """)
+    List<BrewingMethod> findAllWithTranslations();
+
     List<BrewingMethod> findBySlugIn(List<String> slugs);
 
     boolean existsBySlug(String slug);
