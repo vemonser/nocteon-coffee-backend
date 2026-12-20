@@ -224,3 +224,9 @@ ALTER TABLE ONLY public.wishlist_items
 
 ALTER TABLE ONLY public.wishlists
     ADD CONSTRAINT wishlists_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.cod_settlement_items
+    ADD CONSTRAINT cod_settlement_items_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.cod_settlement_batches(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.cod_settlement_items
+    ADD CONSTRAINT cod_settlement_items_order_id_fkey FOREIGN KEY (order_id) REFERENCES public.orders(id);

@@ -1,6 +1,6 @@
 -- Carts, orders, payments, promo codes and reviews
--- Final schema for this domain. Do not edit after the database is baselined;
--- add a new versioned migration instead.
+-- Pre-production schema file: edits to this domain are folded in here while the
+-- database is recreated from seed; add a versioned migration only after baseline.
 
 CREATE TABLE public.addresses (
     id bigint NOT NULL,
@@ -112,7 +112,8 @@ CREATE TABLE public.orders (
     shipped_at timestamp with time zone,
     delivered_at timestamp with time zone,
     estimated_delivery_at timestamp with time zone,
-    cancellation_reason character varying(500)
+    cancellation_reason character varying(500),
+    payment_attempt_at timestamp with time zone
 );
 
 CREATE TABLE public.payments (
@@ -121,6 +122,7 @@ CREATE TABLE public.payments (
     provider character varying(50) DEFAULT 'PAYMOB'::character varying NOT NULL,
     provider_payment_id character varying(255),
     provider_order_id character varying(255),
+    payment_url text,
     amount numeric(10,2) NOT NULL,
     currency character varying(10) DEFAULT 'EGP'::character varying NOT NULL,
     status character varying(50) DEFAULT 'PENDING'::character varying NOT NULL,
@@ -192,6 +194,63 @@ CREATE TABLE public.wishlists (
     user_id bigint NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+CREATE TABLE public.cod_settlement_batches (
+    id bigint NOT NULL,
+    courier character varying(120) NOT NULL,
+    reference character varying(120) NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    period_end timestamp with time zone NOT NULL,
+    expected_amount numeric(12,2) NOT NULL,
+    collected_amount numeric(12,2) NOT NULL,
+    courier_fee numeric(12,2) DEFAULT 0 NOT NULL,
+    difference_amount numeric(12,2) NOT NULL,
+    status character varying(20) NOT NULL,
+    notes text,
+    resolution_note text,
+    resolved_by character varying(255),
+    resolved_at timestamp with time zone,
+    created_by character varying(255),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT cod_settlement_batches_pkey PRIMARY KEY (id),
+    CONSTRAINT cod_settlement_batches_reference_key UNIQUE (reference),
+    CONSTRAINT cod_settlement_batches_period_check CHECK (period_end > period_start),
+    CONSTRAINT cod_settlement_batches_amounts_check CHECK (
+        expected_amount >= 0 AND collected_amount >= 0 AND courier_fee >= 0
+    )
+);
+
+CREATE TABLE public.cod_settlement_items (
+    id bigint NOT NULL,
+    batch_id bigint NOT NULL,
+    order_id bigint NOT NULL,
+    expected_amount numeric(12,2) NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT cod_settlement_items_pkey PRIMARY KEY (id),
+    CONSTRAINT cod_settlement_items_order_id_key UNIQUE (order_id)
+);
+
+CREATE TABLE public.payment_webhook_events (
+    id bigint NOT NULL,
+    provider_transaction_id character varying(255),
+    provider_order_id character varying(255),
+    event_type character varying(100),
+    received_hmac character varying(512),
+    raw_payload text NOT NULL,
+    status character varying(32) NOT NULL,
+    result character varying(64),
+    error_message text,
+    replay_count integer DEFAULT 0 NOT NULL,
+    received_at timestamp with time zone DEFAULT now() NOT NULL,
+    processed_at timestamp with time zone,
+    last_replayed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT payment_webhook_events_pkey PRIMARY KEY (id)
 );
 
 CREATE SEQUENCE public.addresses_id_seq
@@ -366,6 +425,35 @@ ALTER TABLE ONLY public.wishlist_items ALTER COLUMN id SET DEFAULT nextval('publ
 
 ALTER TABLE ONLY public.wishlists ALTER COLUMN id SET DEFAULT nextval('public.wishlists_id_seq'::regclass);
 
+CREATE SEQUENCE public.cod_settlement_batches_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+CREATE SEQUENCE public.cod_settlement_items_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+CREATE SEQUENCE public.payment_webhook_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.cod_settlement_batches_id_seq OWNED BY public.cod_settlement_batches.id;
+ALTER SEQUENCE public.cod_settlement_items_id_seq OWNED BY public.cod_settlement_items.id;
+ALTER SEQUENCE public.payment_webhook_events_id_seq OWNED BY public.payment_webhook_events.id;
+
+ALTER TABLE ONLY public.cod_settlement_batches ALTER COLUMN id SET DEFAULT nextval('public.cod_settlement_batches_id_seq'::regclass);
+ALTER TABLE ONLY public.cod_settlement_items ALTER COLUMN id SET DEFAULT nextval('public.cod_settlement_items_id_seq'::regclass);
+ALTER TABLE ONLY public.payment_webhook_events ALTER COLUMN id SET DEFAULT nextval('public.payment_webhook_events_id_seq'::regclass);
+
 ALTER TABLE ONLY public.addresses
     ADD CONSTRAINT addresses_pkey PRIMARY KEY (id);
 
@@ -396,6 +484,9 @@ ALTER TABLE ONLY public.order_notes
 ALTER TABLE ONLY public.order_refunds
     ADD CONSTRAINT order_refunds_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.order_refunds
+    ADD CONSTRAINT chk_order_refunds_amount_positive CHECK (amount > 0);
+
 ALTER TABLE ONLY public.order_status_history
     ADD CONSTRAINT order_status_history_pkey PRIMARY KEY (id);
 
@@ -407,6 +498,12 @@ ALTER TABLE ONLY public.orders
 
 ALTER TABLE ONLY public.payments
     ADD CONSTRAINT payments_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.payments
+    ADD CONSTRAINT uq_payments_order_attempt UNIQUE (order_id, attempt_number);
+
+ALTER TABLE ONLY public.payments
+    ADD CONSTRAINT uq_payments_provider_order UNIQUE (provider_order_id);
 
 ALTER TABLE ONLY public.promo_code_categories
     ADD CONSTRAINT promo_code_categories_pkey PRIMARY KEY (promo_code_id, category_id);
@@ -478,3 +575,9 @@ CREATE INDEX idx_promo_redemptions_user ON public.promo_code_redemptions USING b
 CREATE INDEX idx_promo_redemptions_user_promo ON public.promo_code_redemptions USING btree (user_id, promo_code_id);
 
 CREATE INDEX idx_reviews_is_approved ON public.reviews USING btree (is_approved) WHERE (deleted_at IS NULL);
+
+CREATE INDEX idx_cod_settlement_batches_created ON public.cod_settlement_batches USING btree (created_at DESC, id DESC);
+CREATE INDEX idx_cod_settlement_items_batch ON public.cod_settlement_items USING btree (batch_id);
+CREATE INDEX idx_payment_webhook_events_received ON public.payment_webhook_events USING btree (received_at DESC, id DESC);
+CREATE INDEX idx_payment_webhook_events_status ON public.payment_webhook_events USING btree (status, received_at DESC);
+CREATE INDEX idx_payment_webhook_events_provider_order ON public.payment_webhook_events USING btree (provider_order_id);

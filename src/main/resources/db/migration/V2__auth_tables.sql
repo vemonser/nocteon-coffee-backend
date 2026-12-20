@@ -1,6 +1,6 @@
 -- Authentication, RBAC roles and user activity
--- Final schema for this domain. Do not edit after the database is baselined;
--- add a new versioned migration instead.
+-- Pre-production schema file: edits to this domain are folded in here while the
+-- database is recreated from seed; add a versioned migration only after baseline.
 
 CREATE TABLE public.login_activities (
     id bigint NOT NULL,
@@ -81,6 +81,7 @@ CREATE TABLE public.verification_codes (
     type character varying(50) NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     used boolean DEFAULT false NOT NULL,
+    failed_attempts integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );

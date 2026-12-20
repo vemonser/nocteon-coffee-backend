@@ -7,6 +7,7 @@ INSERT INTO public.roles VALUES ('ADMIN', 'ADMIN', true);
 INSERT INTO public.roles VALUES ('MODERATOR', 'MODERATOR', true);
 INSERT INTO public.roles VALUES ('CUSTOMER', 'CUSTOMER', true);
 INSERT INTO public.role_permissions VALUES ('ADMIN', 'journal:update');
+INSERT INTO public.role_permissions VALUES ('ADMIN', 'finance:reconcile');
 INSERT INTO public.role_permissions VALUES ('ADMIN', 'wishlist:manage');
 INSERT INTO public.role_permissions VALUES ('ADMIN', 'journal:read');
 INSERT INTO public.role_permissions VALUES ('ADMIN', 'user:create');
