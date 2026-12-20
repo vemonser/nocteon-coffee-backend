@@ -4,7 +4,7 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1298 tests, 0 failures, 0 errors (main @ e9a0b01, 2026-12-20).
+- `./mvnw -B verify` — 1319 tests, 0 failures, 0 errors (main @ 4aa6228, 2026-12-20).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -126,6 +126,38 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
   `AsyncConfigTest`, `PaymentMonitoringIntegrationTest`,
   `OnlinePaymentFlowIntegrationTest` (counter checks) and
   `LatePaymentCaptureIntegrationTest` (durable late-capture alert).
+- COD courier reconciliation: `POST /api/dashboard/cod-settlements`
+  (`finance:reconcile`, admin-only; V34) locks unassigned DELIVERED COD orders in
+  the period, records expected totals, reported collected cash, courier fee and
+  the difference (`collected - expected`), attaches each order once (unique
+  `order_id`), and exposes list/detail plus `POST .../{id}/resolve` for a
+  DISCREPANCY with a mandatory resolution note (MATCHED batches are not
+  resolvable; only DISCREPANCY moves to RESOLVED). Creation/resolution are
+  audited as `COD_SETTLEMENT_CREATED` / `COD_SETTLEMENT_RESOLVED`
+  (`CodSettlementIntegrationTest`). New `finance:reconcile` permission is
+  granted to ADMIN only and added to sensitive-permission tracking.
+- Paymob webhook inbox + replay: every webhook is stored raw before processing
+  in `payment_webhook_events` (V35; raw body, HMAC, transaction/order ids,
+  status, result, error, replay count). Processing still runs through
+  `PaymentService.handleCallback` with HMAC verification and idempotency,
+  updating the inbox row to PROCESSED / IGNORED / INVALID_SIGNATURE / FAILED.
+  Admin-only `GET /api/dashboard/payment-webhooks` (filter by status),
+  `GET .../{id}` (raw detail), and `POST .../{id}/replay` (re-verifies HMAC and
+  reuses idempotency) require `finance:reconcile`
+  (`PaymentWebhookInboxIntegrationTest`, `PaymentWebhookInboxServiceTest`).
+- Paymob reconciliation: `POST /api/dashboard/payments/reconcile` (admin
+  `finance:reconcile`) and optional scheduled job (`PAYMOB_RECONCILE_ENABLED`,
+  default off locally, on in render.yaml; `SchedulerLock` lease) ask Paymob's
+  `POST /api/ecommerce/orders/transaction_inquiry` for stale PENDING payments
+  (`PAYMOB_RECONCILE_GRACE_MINUTES`, default 10; batch size default 25) and
+  apply the result through `reconcileTransaction` using the same order lock,
+  history and idempotency path with actor `system:payment-reconciliation`.
+  Inquiry calls happen outside DB transactions; transport failures become 502
+  gateway errors, count as reconciliation errors and raise a
+  `PAYMENT_RECONCILIATION_ERROR` alert. Report counts checked/paid/declined/
+  pending/late captured/not found/duplicate/ignored/errors; metrics add
+  `nocteon.payment.reconciliation`. Tests: `PaymentReconciliationIntegrationTest`,
+  `PaymentServiceInquiryTest`, `PaymentReconciliationSchedulerTest`.
 - COD refunds are manual cash records (no gateway payment exists): the refund
   row carries `gatewayReference = null` / `manual = true`; partial keeps PAID,
   full sets REFUNDED (`OrderRefundServiceTest`).
@@ -145,10 +177,11 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
       (`order_refunds.amount > 0`), V28 (`verification_codes.failed_attempts`),
       V29 (`scheduler_locks.owner`), V30 (`orders.payment_attempt_at`),
       V31 (`payments.payment_url`), V32 (`payments` unique indexes on
-      `(order_id, attempt_number)` and non-null `provider_order_id`) and V33
-      (`system_alerts`) against a production copy. If existing data has duplicate
-      attempt numbers/provider order ids, reconcile them before V32 or
-      deployment will fail.
+      `(order_id, attempt_number)` and non-null `provider_order_id`), V33
+      (`system_alerts`), V34 (`cod_settlement_batches`, `cod_settlement_items`,
+      ADMIN `finance:reconcile` grant) and V35 (`payment_webhook_events`)
+      against a production copy. If existing data has duplicate attempt numbers/
+      provider order ids, reconcile them before V32 or deployment will fail.
 - [ ] Rotate every token exposed by the old `.quality` artifacts
       (`docs/SECRET-ROTATION.md`); deletion from the tip is not rotation.
 
@@ -172,6 +205,9 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
       `system_alerts`, logs and `/api/dashboard/alerts`. Scrape
       `/actuator/prometheus` with an `audit:read` token for external
       dashboards/alert rules.
+- [ ] Confirm Render env `PAYMOB_RECONCILE_ENABLED=true` (declared in
+      render.yaml) and optionally tune `PAYMOB_RECONCILE_GRACE_MINUTES=10`.
+      The scheduler stays off in local/test unless explicitly enabled.
 - [ ] Check the Render health path `/actuator/health/readiness`.
 - [ ] Confirm the app logs at INFO in prod and does not log SQL bind values.
 - [ ] Confirm the dashboard origin is in CORS and the storefront can reach
