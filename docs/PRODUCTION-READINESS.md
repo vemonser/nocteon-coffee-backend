@@ -2,9 +2,16 @@
 
 Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
 
+> Migration layout (pre-production): schema migrations are consolidated into
+> `V1..V25`; former `V26..V35` changes were folded into their owning files
+> (`V2` auth, `V4` commerce, `V9` audit/operational tables, `V10` foreign keys,
+> `V11` permissions). The local database was wiped and rebuilt from migrations
+> + `db/seed`. While still experimental, edit the owning schema file instead of
+> adding version numbers; after a production baseline, add new versioned files.
+
 ## Already green
 
-- `./mvnw -B verify` — 1319 tests, 0 failures, 0 errors (main @ 7db728f, 2026-12-20).
+- `./mvnw -B verify` — 1319 tests, 0 failures, 0 errors (main @ 98351b8, 2026-12-20).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -52,8 +59,8 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
   `CloudinaryService` checks declared size before reading the upload
   (`UploadLimitConfigTest`, `CloudinaryUploadValidationTest`).
 - CSP split: JSON API `default-src 'none'`; Swagger keeps its inline policy.
-- Schedulers: every job holds a database lease (`scheduler_locks`, V26) with an
-  owner token (V29); the lease commits in its own transaction and only the
+- Schedulers: every job holds a database lease (`scheduler_locks`, V9) with an
+  owner token (`scheduler_locks.owner`); the lease commits in its own transaction and only the
   current owner can release it (stale owner release is refused —
   `SchedulerLockIntegrationTest`).
 - Money returns: a partial refund keeps the order `PAID` (revenue counted,
@@ -73,15 +80,16 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
   owner (`order:read`, ownership enforced), only for ONLINE + PENDING +
   paymentStatus PENDING/FAILED; returns a fresh payment link, resets
   paymentStatus to PENDING and renews the timeout via
-  `orders.payment_attempt_at` (V30). COD/paid/refunded/cancelled/other-owner
+  `orders.payment_attempt_at`. COD/paid/refunded/cancelled/other-owner
   are refused (`ORDER_NOT_PAYABLE` 409 / `ORDER_NOT_FOUND` 404).
   `OnlinePaymentFlowIntegrationTest` covers checkout → refresh pending →
   decline → retry/new URL → renewed timeout → success webhook → refresh paid →
   retry-after-paid → duplicate webhook no-op.
 - Retry idempotency/concurrency: `retryPayment` locks the owner-scoped order row
-  and reuses a still-PENDING attempt's stored payment URL (`payments.payment_url`,
-  V31) instead of creating a duplicate attempt; V32 adds unique indexes on
-  `payments(order_id, attempt_number)` and non-null `provider_order_id`.
+  and reuses a still-PENDING attempt's stored payment URL (`payments.payment_url`)
+  instead of creating a duplicate attempt; `payments(order_id, attempt_number)`
+  and `provider_order_id` are unique constraints (multiple NULL provider ids
+  allowed).
   `OnlinePaymentFlowIntegrationTest` holds the first retry inside payment
   initiation and proves the second waits for the order lock instead of calling
   the gateway; both return one shared URL and only one new attempt is created.
@@ -113,7 +121,7 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
   `WEBHOOK_INVALID_HMAC`, `WEBHOOK_UNKNOWN_PAYMENT`, `WEBHOOK_AMOUNT_MISMATCH`
   and `LATE_PAYMENT_CAPTURE`. Alerts are deduped per type+key by a configurable
   cooldown (`ALERT_COOLDOWN`, default 5m) with a bounded dedupe map, persisted
-  in the caller transaction to `system_alerts` (V33) so the payment webhook
+  in the caller transaction to `system_alerts` (V9) so the payment webhook
   reuses its pooled connection instead of opening a second one while holding
   row locks (a rolled-back capture leaves no alert), logged as `SYSTEM_ALERT`,
   and pushed after commit to the optional Slack-compatible `ALERT_WEBHOOK_URL`
@@ -127,7 +135,7 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
   `OnlinePaymentFlowIntegrationTest` (counter checks) and
   `LatePaymentCaptureIntegrationTest` (durable late-capture alert).
 - COD courier reconciliation: `POST /api/dashboard/cod-settlements`
-  (`finance:reconcile`, admin-only; V34) locks unassigned DELIVERED COD orders in
+  (`finance:reconcile`, admin-only) locks unassigned DELIVERED COD orders in
   the period, records expected totals, reported collected cash, courier fee and
   the difference (`collected - expected`), attaches each order once (unique
   `order_id`), and exposes list/detail plus `POST .../{id}/resolve` for a
@@ -140,7 +148,7 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
   New `finance:reconcile` permission is
   granted to ADMIN only and added to sensitive-permission tracking.
 - Paymob webhook inbox + replay: every webhook is stored raw before processing
-  in `payment_webhook_events` (V35; raw body, HMAC, transaction/order ids,
+  in `payment_webhook_events` (V4; raw body, HMAC, transaction/order ids,
   status, result, error, replay count). Processing still runs through
   `PaymentService.handleCallback` with HMAC verification and idempotency,
   updating the inbox row to PROCESSED / IGNORED / INVALID_SIGNATURE / FAILED.
@@ -176,15 +184,11 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
       `postgres/postgres` defaults are rejected by `ProdConfigGuard`).
 - [x] `git push origin main` — pushed 2026-12-20 (origin/main matches local main).
 - [ ] `SPRING_PROFILES_ACTIVE=prod`.
-- [ ] Migration dry-run for V26 (`scheduler_locks`), V27
-      (`order_refunds.amount > 0`), V28 (`verification_codes.failed_attempts`),
-      V29 (`scheduler_locks.owner`), V30 (`orders.payment_attempt_at`),
-      V31 (`payments.payment_url`), V32 (`payments` unique indexes on
-      `(order_id, attempt_number)` and non-null `provider_order_id`), V33
-      (`system_alerts`), V34 (`cod_settlement_batches`, `cod_settlement_items`,
-      ADMIN `finance:reconcile` grant) and V35 (`payment_webhook_events`)
-      against a production copy. If existing data has duplicate attempt numbers/
-      provider order ids, reconcile them before V32 or deployment will fail.
+- [ ] Migration dry-run for the consolidated schema `V1..V25` plus
+      `V100..V117` seed on a fresh database (local wipe/rebuild verified; prod
+      database does not exist yet). If an old dev database is kept instead of
+      wiped, its Flyway history/checksums reference removed V26..V35 files and
+      it must be recreated from seed.
 - [ ] Rotate every token exposed by the old `.quality` artifacts
       (`docs/SECRET-ROTATION.md`); deletion from the tip is not rotation.
 
