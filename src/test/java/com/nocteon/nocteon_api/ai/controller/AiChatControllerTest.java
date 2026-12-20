@@ -1,5 +1,14 @@
 package com.nocteon.nocteon_api.ai.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -12,61 +21,43 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.nocteon.nocteon_api.ai.config.AiProperties;
+import com.nocteon.nocteon_api.ai.dto.event.AiChatStreamEvent;
 import com.nocteon.nocteon_api.ai.dto.request.CartProposalDecisionRequest;
 import com.nocteon.nocteon_api.ai.dto.request.ChatRequest;
 import com.nocteon.nocteon_api.ai.dto.response.ChatMessageResponse;
-import com.nocteon.nocteon_api.ai.dto.response.ChatResponse;
 import com.nocteon.nocteon_api.ai.exception.AiUnavailableException;
 import com.nocteon.nocteon_api.ai.service.AiChatService;
 import com.nocteon.nocteon_api.ai.service.AiChatSessionStore;
+import com.nocteon.nocteon_api.ai.service.AiChatStream;
+import com.nocteon.nocteon_api.auth.entity.User;
+import com.nocteon.nocteon_api.auth.security.UserPrincipal;
 import com.nocteon.nocteon_api.cart.proposal.CartActionResponse;
 import com.nocteon.nocteon_api.cart.proposal.CartConfirmationChannel;
 import com.nocteon.nocteon_api.cart.proposal.CartConfirmationResponse;
 import com.nocteon.nocteon_api.cart.proposal.CartProposalService;
 import com.nocteon.nocteon_api.common.dto.ApiResponse;
+import com.nocteon.nocteon_api.common.exception.RateLimitExceededException;
+import com.nocteon.nocteon_api.common.ratelimit.RateLimiterService;
+import com.nocteon.nocteon_api.common.util.ClientIpResolver;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import jakarta.servlet.http.HttpServletRequest;
+import reactor.core.publisher.Flux;
 
-/**
- * The chatbot feature flag, across all three endpoints of {@link AiChatController}.
- *
- * <p>The bug this covers: {@code POST /api/ai/chat} correctly raised a 503 while
- * {@code AI_CHATBOT_ENABLED} was false, but {@code GET /history} and {@code DELETE /session}
- * answered anyway. That is worse than an inconsistency. A client asking for history has asked
- * whether the assistant exists, and a 200 with an empty list says "yes, it just has nothing to say"
- * — so the widget stays on screen, pointing at a feature the deployment deliberately switched off,
- * and can still read back a transcript of a conversation that should not exist.
- *
- * <p>Both flag conditions are covered because the service's own check is a conjunction: turning AI
- * off entirely must gate these endpoints too, not just flipping the chatbot switch.
- */
 @ExtendWith(MockitoExtension.class)
 class AiChatControllerTest {
 
-    @Mock
-    private AiChatService aiChatService;
+    @Mock private AiChatService aiChatService;
+    @Mock private AiChatSessionStore sessionStore;
+    @Mock private CartProposalService cartProposalService;
+    @Mock private AiProperties properties;
+    @Mock private RateLimiterService rateLimiterService;
+    @Mock private ClientIpResolver clientIpResolver;
+    @Mock private HttpServletRequest httpRequest;
 
-    @Mock
-    private AiChatSessionStore sessionStore;
-
-    @Mock
-    private CartProposalService cartProposalService;
-
-    @Mock
-    private AiProperties properties;
-
-    @InjectMocks
-    private AiChatController controller;
+    @InjectMocks private AiChatController controller;
 
     private void chatbotOff() {
         lenient().when(properties.isEnabled()).thenReturn(true);
@@ -78,10 +69,11 @@ class AiChatControllerTest {
         lenient().when(properties.isChatbotEnabled()).thenReturn(true);
     }
 
-    /** {@code ChatRequest} is a bean, not a record, so Jackson binds it the usual way. */
     private static ChatRequest chatRequest() {
         ChatRequest request = new ChatRequest();
         request.setMessage("hello");
+        request.setSessionId("s1");
+        request.setLocale("en");
         return request;
     }
 
@@ -92,35 +84,63 @@ class AiChatControllerTest {
         return request;
     }
 
-    // --- POST /api/ai/chat ------------------------------------------------------------------
+    // --- POST /api/ai/chat/stream ------------------------------------------------------------
 
     @Test
-    void chatIsUnavailableWhileTheChatbotIsOff() {
+    void streamIsUnavailableWhileTheChatbotIsOff() {
         chatbotOff();
 
-        assertThatThrownBy(() -> controller.chat(chatRequest()))
+        assertThatThrownBy(() -> controller.stream(chatRequest(), null, httpRequest))
                 .isInstanceOf(AiUnavailableException.class);
+        verifyNoInteractions(aiChatService, rateLimiterService, clientIpResolver);
     }
 
     @Test
-    void chatIsUnavailableWhileAiIsOffEntirely() {
+    void streamIsUnavailableWhileAiIsOffEntirely() {
         lenient().when(properties.isEnabled()).thenReturn(false);
         lenient().when(properties.isChatbotEnabled()).thenReturn(true);
 
-        assertThatThrownBy(() -> controller.chat(chatRequest()))
+        assertThatThrownBy(() -> controller.stream(chatRequest(), null, httpRequest))
                 .isInstanceOf(AiUnavailableException.class);
+        verifyNoInteractions(aiChatService, rateLimiterService);
     }
 
     @Test
-    void chatAnswersWhenBothFlagsAreOn() {
+    void streamRateLimitDeniedForIpNeverCallsService() {
         chatbotOn();
-        when(aiChatService.chat(anyString(), any(), any()))
-                .thenReturn(ChatResponse.builder().reply("hi").products(List.of()).sessionId("s1").build());
+        when(clientIpResolver.resolve(httpRequest)).thenReturn("1.2.3.4");
+        when(rateLimiterService.tryConsumeChat("ip:1.2.3.4")).thenReturn(false);
 
-        ResponseEntity<ApiResponse<ChatResponse>> response = controller.chat(chatRequest());
+        assertThatThrownBy(() -> controller.stream(chatRequest(), null, httpRequest))
+                .isInstanceOf(RateLimitExceededException.class);
+        verifyNoInteractions(aiChatService);
+    }
 
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody().getData().getReply()).isEqualTo("hi");
+    @Test
+    void streamRateLimitUsesUserIdentifierWhenAuthenticated() {
+        chatbotOn();
+        UserPrincipal principal = UserPrincipal.create(User.builder()
+                .id(42L).role("CUSTOMER").email("u@example.test").username("u").build());
+        when(rateLimiterService.tryConsumeChat("user:42")).thenReturn(false);
+
+        assertThatThrownBy(() -> controller.stream(chatRequest(), principal, httpRequest))
+                .isInstanceOf(RateLimitExceededException.class);
+        verifyNoInteractions(aiChatService, clientIpResolver);
+    }
+
+    @Test
+    void streamDelegatesAndReturnsSseEmitterWhenAllowed() {
+        chatbotOn();
+        when(clientIpResolver.resolve(httpRequest)).thenReturn("1.2.3.4");
+        when(rateLimiterService.tryConsumeChat("ip:1.2.3.4")).thenReturn(true);
+        when(aiChatService.stream("hello", "s1", "en", null))
+                .thenReturn(new AiChatStream("s1", Flux.<AiChatStreamEvent>empty()));
+
+        SseEmitter emitter = controller.stream(chatRequest(), null, httpRequest);
+
+        assertThat(emitter).isNotNull();
+        verify(rateLimiterService).tryConsumeChat("ip:1.2.3.4");
+        verify(aiChatService).stream("hello", "s1", "en", null);
     }
 
     // --- GET /api/ai/chat/history -----------------------------------------------------------
@@ -133,10 +153,6 @@ class AiChatControllerTest {
                 .isInstanceOf(AiUnavailableException.class);
     }
 
-    /**
-     * The specific failure: without the gate, this returns 200 with a transcript from an
-     * assistant the deployment switched off.
-     */
     @Test
     void historyDoesNotReadTheStoreWhileTheChatbotIsOff() {
         chatbotOff();
@@ -145,7 +161,7 @@ class AiChatControllerTest {
         assertThatThrownBy(() -> controller.history("s1"))
                 .isInstanceOf(AiUnavailableException.class);
 
-        verify(sessionStore, never()).history(anyString());
+        verify(sessionStore, never()).history(any());
     }
 
     @Test
@@ -172,7 +188,6 @@ class AiChatControllerTest {
                 .containsExactly("user", "assistant");
     }
 
-    /** An expired session is empty, not an error — that is the documented normal case. */
     @Test
     void historyIsEmptyWhenTheSessionHasExpired() {
         chatbotOn();
@@ -201,7 +216,7 @@ class AiChatControllerTest {
         assertThatThrownBy(() -> controller.clear("s1"))
                 .isInstanceOf(AiUnavailableException.class);
 
-        verify(sessionStore, never()).clear(anyString());
+        verify(sessionStore, never()).clear(any());
     }
 
     @Test
@@ -271,12 +286,12 @@ class AiChatControllerTest {
         verify(cartProposalService).cancel("p1", "s1", null);
     }
 
-    /** No endpoint may reach a collaborator while the flag is closed. */
     @Test
     void noEndpointTouchesACollaboratorWhileTheChatbotIsOff() {
         chatbotOff();
 
-        assertThatThrownBy(() -> controller.chat(chatRequest())).isInstanceOf(AiUnavailableException.class);
+        assertThatThrownBy(() -> controller.stream(chatRequest(), null, httpRequest))
+                .isInstanceOf(AiUnavailableException.class);
         assertThatThrownBy(() -> controller.history("s1")).isInstanceOf(AiUnavailableException.class);
         assertThatThrownBy(() -> controller.clear("s1")).isInstanceOf(AiUnavailableException.class);
         assertThatThrownBy(() -> controller.confirmCart(decisionRequest(), null))
@@ -284,6 +299,6 @@ class AiChatControllerTest {
         assertThatThrownBy(() -> controller.cancelCart(decisionRequest(), null))
                 .isInstanceOf(AiUnavailableException.class);
 
-        verifyNoInteractions(aiChatService, sessionStore, cartProposalService);
+        verifyNoInteractions(aiChatService, sessionStore, cartProposalService, rateLimiterService);
     }
 }

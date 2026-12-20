@@ -1,8 +1,10 @@
 package com.nocteon.nocteon_api.ai.service;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
@@ -14,42 +16,39 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import com.nocteon.nocteon_api.ai.config.AiProperties;
-import com.nocteon.nocteon_api.ai.dto.response.ChatResponse;
+import com.nocteon.nocteon_api.ai.dto.event.AiChatStreamEvent;
 import com.nocteon.nocteon_api.ai.exception.AiUnavailableException;
+import com.nocteon.nocteon_api.auth.security.UserPrincipal;
+import com.nocteon.nocteon_api.cart.proposal.CartConfirmationResponse;
+import com.nocteon.nocteon_api.cart.proposal.CartProposalResponse;
 import com.nocteon.nocteon_api.product.dto.response.ProductCardResponse;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Flux;
 
 /**
- * The shopping assistant: one model call, three tools, and no ability to make a fact up.
+ * The shopping assistant: streamed model output, tools, and no ability to make a fact up.
  *
  * <h2>Why this is the one AI surface that answers rather than degrades</h2>
- * {@code /products/{slug}/similar} can fall back to attribute similarity because a wrong
- * suggestion is a bad recommendation. A chatbot cannot: the plausible middle of "what's in my
- * cart", "how much is my order" and "is the Sidamo in stock" is a confident, fluent, invented
- * answer, and a storefront that produces one on demand is worse than one that admits it is off.
- * So this service answers only from tool output, and the endpoint is a 503 while the feature is
- * off rather than a guess.
+ * A chatbot cannot fall back to a plausible guess: the plausible middle of an order status, a
+ * policy or a stock count is a confident, fluent, invented answer. So this service answers only
+ * from tool output, and the endpoint is a 503 while the feature is off rather than a guess.
  *
- * <p>Once a reply <em>is</em> being produced the calculus flips: the visitor has already given us
- * a turn, so failing the whole request would discard real work over a transient error. Every
- * failure from that point on — an unreachable model, an unreadable history, a failed catalog read
- * — degrades to a reply with no product rail, and never to a 500.
+ * <p>Once streaming has started the calculus flips: the visitor has already given us a turn, so
+ * failures become localized error events followed by a done event, never a 500. Failed or empty
+ * turns are not stored in history.
  *
  * <h2>Where the guarantees actually live</h2>
- * {@link #SYSTEM_PROMPT} states the rules, but {@link AiChatFunctions} enforces them: the model
- * holds no tool that reaches a cart or an order, and no way to state a price that was not read
- * from the database. The prompt tells it what to do; the tool surface makes anything else
- * impossible.
+ * {@link #SYSTEM_PROMPT} states the rules, but {@link AiChatFunctions} enforces them: catalog and
+ * policy facts come only from tools, order tools use the JWT principal, and cart mutation requires
+ * a confirmed pending proposal.
  *
  * <h2>Why memory is loaded and stored by hand</h2>
- * Spring AI 2.0.1 offers {@code MessageChatMemoryAdvisor}, but wiring it would introduce a second
- * store competing with {@link AiChatSessionStore} for the same responsibility, with its own idea
- * of how long a conversation lives. Reading the window in and writing the turn out keeps one
- * authority over conversation state and one place where the TTL is applied. It also means an
- * unreachable Redis costs the assistant its memory rather than its answer — the prompt simply
- * goes out without the earlier turns.
+ * Spring AI offers {@code MessageChatMemoryAdvisor}, but wiring it would introduce a second store
+ * competing with {@link AiChatSessionStore} for the same responsibility. Reading the window in and
+ * writing the completed turn out keeps one authority over conversation state and one TTL. An
+ * unreachable Redis costs the assistant its memory rather than its answer.
  */
 @Service
 @RequiredArgsConstructor
@@ -60,13 +59,8 @@ public class AiChatService {
      * The assistant's instructions.
      *
      * <p>Public and pinned by tests because it is the specification of what the model may do, not
-     * an implementation detail: a rewrite that quietly dropped the no-invention rule or the
-     * account-data refusal would leave every other guarantee intact while defeating the point of
-     * the feature, and no other test would notice.
-     *
-     * <p>The tool names are spelled exactly as {@code @Tool(name = ...)} registers them. A rename
-     * on either side would leave the model calling tools that do not exist, and
-     * {@code promptToolNamesMatchTheRegisteredToolNames} fails.
+     * an implementation detail. The tool names are spelled exactly as {@code @Tool(name = ...)}
+     * registers them; {@code promptToolNamesMatchTheRegisteredToolNames} fails on a drift.
      */
     public static final String SYSTEM_PROMPT = """
             You are the Nocteon coffee specialist: an experienced barista and roaster for a \
@@ -132,6 +126,7 @@ public class AiChatService {
             recommendations. Never open by asking what they like.""";
 
     private static final String UNAVAILABLE_REPLY_KEY = "ai.chat.unavailable";
+    private static final String ERROR_CODE = "AI_UNAVAILABLE";
 
     private final ChatModel chatModel;
     private final AiChatSessionStore sessionStore;
@@ -140,17 +135,12 @@ public class AiChatService {
     private final MessageSource messageSource;
 
     /**
-     * Answers one message.
+     * Opens one streamed turn.
      *
-     * @param message   what the visitor typed; a blank value answers with an empty reply rather
-     *                  than spending a model round-trip on nothing
-     * @param sessionId the conversation handle, or blank to start a new conversation
-     * @param locale    BCP-47 tag from the client, or blank to use the request's locale
-     * @return the reply, the product rail it cites, and the handle to send next time
-     * @throws AiUnavailableException when the chatbot is switched off, or when AI is off entirely —
-     *                                never degraded into a guess
+     * @throws AiUnavailableException synchronously when the chatbot is switched off, or when AI
+     *                                is off entirely — never degraded into a guess
      */
-    public ChatResponse chat(String message, String sessionId, String locale) {
+    public AiChatStream stream(String message, String sessionId, String locale, UserPrincipal principal) {
         if (!properties.isEnabled() || !properties.isChatbotEnabled()) {
             throw new AiUnavailableException();
         }
@@ -161,63 +151,86 @@ public class AiChatService {
         Locale resolvedLocale = resolveLocale(locale);
 
         if (!StringUtils.hasText(message)) {
-            // @NotBlank on the request DTO is what rejects this in production; the guard is what
-            // stops a direct service call from spending a model round-trip on an empty question.
-            return ChatResponse.builder()
-                    .reply("")
-                    .products(List.of())
-                    .sessionId(effectiveSessionId)
-                    .build();
+            return new AiChatStream(effectiveSessionId,
+                    Flux.just(new AiChatStreamEvent.Done(effectiveSessionId, "empty")));
         }
 
-        // Minted per turn, not shared: the tool object is what remembers which coffees this reply
-        // cited, and two concurrent visitors must not see each other's answers.
         AiTurnContext turnContext = new AiTurnContext(
-                effectiveSessionId, UUID.randomUUID().toString(), null, resolvedLocale.getLanguage());
+                effectiveSessionId, UUID.randomUUID().toString(), principal, resolvedLocale.getLanguage());
         AiChatFunctions turn = functions.newTurn(turnContext);
+        return new AiChatStream(effectiveSessionId,
+                eventsFor(message, effectiveSessionId, turn, resolvedLocale));
+    }
 
-        String reply = generate(message, effectiveSessionId, turn, resolvedLocale);
+    private Flux<AiChatStreamEvent> eventsFor(String message, String sessionId,
+            AiChatFunctions turn, Locale locale) {
+        StringBuilder reply = new StringBuilder();
+        AtomicBoolean failed = new AtomicBoolean(false);
 
-        rememberTurn(effectiveSessionId, message, reply);
+        Flux<String> raw;
+        try {
+            raw = client(turn).prompt()
+                    .messages(history(sessionId))
+                    .user(message)
+                    .stream()
+                    .content();
+        } catch (Exception e) {
+            log.warn("Coffee assistant unavailable before streaming: {}", e.getMessage());
+            return Flux.just(errorEvent(locale), new AiChatStreamEvent.Done(sessionId, "error"));
+        }
 
-        return ChatResponse.builder()
-                .reply(reply)
-                .products(cards(turn, resolvedLocale))
-                .sessionId(effectiveSessionId)
-                .build();
+        return raw.filter(StringUtils::hasText)
+                .map(chunk -> {
+                    reply.append(chunk);
+                    return (AiChatStreamEvent) new AiChatStreamEvent.TextDelta(chunk);
+                })
+                .concatWith(Flux.defer(() -> {
+                    if (!StringUtils.hasText(reply.toString())) {
+                        failed.set(true);
+                        return Flux.just(errorEvent(locale),
+                                new AiChatStreamEvent.Done(sessionId, "error"));
+                    }
+                    return Flux.fromIterable(tailEvents(turn, sessionId, locale));
+                }))
+                .onErrorResume(e -> {
+                    log.warn("Coffee assistant stream unavailable: {}", e.getMessage());
+                    failed.set(true);
+                    return Flux.just(errorEvent(locale),
+                            new AiChatStreamEvent.Done(sessionId, "error"));
+                })
+                .doOnComplete(() -> {
+                    if (!failed.get()) {
+                        rememberTurn(sessionId, message, reply.toString());
+                    }
+                });
     }
 
     /**
-     * The single model call, with history in and a localized apology out.
-     *
-     * <p>The catch is deliberately around the whole call, because every way it can fail is an
-     * infrastructure failure rather than a bad question: a downed Ollama, a refused connection, a
-     * malformed tool argument. None of them are the visitor's fault, and none of them deserve a
-     * 500 on a page they are already looking at.
+     * Events emitted after the model text finishes, in contract order: product rail (when any),
+     * cart proposals, cart confirmations, then done.
      */
-    private String generate(String message, String sessionId, AiChatFunctions turn, Locale locale) {
-        try {
-            String content = client(turn).prompt()
-                    .messages(history(sessionId))
-                    .user(message)
-                    .call()
-                    .content();
-
-            // An empty completion is not an answer. Saying so beats rendering a blank bubble.
-            return StringUtils.hasText(content) ? content : unavailableReply(locale);
-        } catch (Exception e) {
-            log.warn("Coffee assistant unavailable, replying without an answer: {}", e.getMessage());
-            return unavailableReply(locale);
+    List<AiChatStreamEvent> tailEvents(AiChatFunctions turn, String sessionId, Locale locale) {
+        List<AiChatStreamEvent> events = new ArrayList<>();
+        List<ProductCardResponse> rail = cards(turn, locale);
+        if (!rail.isEmpty()) {
+            events.add(new AiChatStreamEvent.Products(rail));
         }
+        for (CartProposalResponse proposal : turn.proposals()) {
+            events.add(new AiChatStreamEvent.CartProposal(proposal));
+        }
+        for (CartConfirmationResponse confirmation : turn.confirmations()) {
+            events.add(new AiChatStreamEvent.CartConfirmed(confirmation));
+        }
+        events.add(new AiChatStreamEvent.Done(sessionId, "stop"));
+        return List.copyOf(events);
+    }
+
+    private AiChatStreamEvent.StreamError errorEvent(Locale locale) {
+        return new AiChatStreamEvent.StreamError(ERROR_CODE, unavailableReply(locale));
     }
 
     /**
      * Records the turn, tolerating a store that will not take it.
-     *
-     * <p>Guarded separately from {@link #history} because the reply already exists by this point:
-     * throwing away a generated answer because the memory could not be written is exactly the
-     * trade this service refuses to make. {@code AiChatSessionStore} swallows its own Redis
-     * failures, so this is the second line rather than the first.
      */
     private void rememberTurn(String sessionId, String message, String reply) {
         try {
@@ -235,12 +248,7 @@ public class AiChatService {
     }
 
     /**
-     * The client for one turn.
-     *
-     * <p>Built per request because the tool object is per turn. The construction is cheap —
-     * reflection over three methods — and Spring AI reads the {@code @Tool} annotations at build
-     * time, so a tool class that lost them fails loudly here instead of silently answering a
-     * product question with no catalog access at all.
+     * The client for one turn. Built per request because the tool object is per turn.
      */
     private ChatClient client(AiChatFunctions turn) {
         return ChatClient.builder(chatModel)
@@ -250,12 +258,8 @@ public class AiChatService {
     }
 
     /**
-     * The earlier turns, or nothing.
-     *
-     * <p>Swallows a store failure so a Redis outage costs memory rather than the answer. The
-     * {@code SYSTEM} role is dropped rather than replayed: the system prompt is already on the
-     * request, and a second one from history would silently contradict it the day the prompt
-     * changes.
+     * The earlier turns, or nothing. Swallows a store failure so a Redis outage costs memory
+     * rather than the answer. The {@code SYSTEM} role is dropped rather than replayed.
      */
     private List<Message> history(String sessionId) {
         try {
@@ -268,12 +272,6 @@ public class AiChatService {
         }
     }
 
-    /**
-     * The product rail, or none.
-     *
-     * <p>A separate boundary from the model call: the rail is a catalog read for display, and
-     * losing it costs the shopper the pictures, not the advice.
-     */
     private List<ProductCardResponse> cards(AiChatFunctions turn, Locale locale) {
         try {
             return turn.cardsFor(turn.citedSlugs(), locale.getLanguage());
@@ -283,14 +281,6 @@ public class AiChatService {
         }
     }
 
-    /**
-     * The visitor's language, from the client when it says and from {@code Accept-Language}
-     * otherwise.
-     *
-     * <p>A client that sends nothing still gets the storefront's language, so the field is a hint
-     * rather than a switch. An unparseable tag falls back the same way instead of pinning the
-     * reply to an arbitrary language.
-     */
     private Locale resolveLocale(String locale) {
         if (StringUtils.hasText(locale)) {
             Locale parsed = StringUtils.parseLocale(locale.trim());
@@ -301,7 +291,6 @@ public class AiChatService {
         return LocaleContextHolder.getLocale();
     }
 
-    /** What the visitor reads when the assistant could not answer. */
     private String unavailableReply(Locale locale) {
         return messageSource.getMessage(UNAVAILABLE_REPLY_KEY, null, locale);
     }

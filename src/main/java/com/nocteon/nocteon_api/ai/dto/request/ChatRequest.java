@@ -1,6 +1,7 @@
 package com.nocteon.nocteon_api.ai.dto.request;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -16,13 +17,11 @@ import lombok.Setter;
 public class ChatRequest {
 
     /**
-     * What the visitor typed.
-     *
-     * <p>There is no length cap here on purpose: a long message is a legitimate way to describe
-     * a taste preference, and truncating it silently would answer a question nobody asked. The
-     * cost is bounded downstream by the chat model's own context window.
+     * What the visitor typed. Bounded so one request cannot blow up the context window or spend
+     * unbounded model tokens.
      */
     @NotBlank(message = "{validation.chat.message.notBlank}")
+    @Size(max = 2000, message = "{validation.chat.message.size}")
     private String message;
 
     /**

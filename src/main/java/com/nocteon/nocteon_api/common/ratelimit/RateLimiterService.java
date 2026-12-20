@@ -204,6 +204,20 @@ public class RateLimiterService {
         return bucket.tryConsume(1);
     }
 
+    public boolean tryConsumeChat(String identifier) {
+        Bucket bucket = proxyManager.builder().build("rate:chat:" + identifier, this::chatBucketConfig);
+        return bucket.tryConsume(1);
+    }
+
+    private BucketConfiguration chatBucketConfig() {
+        return BucketConfiguration.builder()
+                .addLimit(Bandwidth.builder()
+                        .capacity(30)
+                        .refillIntervally(30, Duration.ofMinutes(5))
+                        .build())
+                .build();
+    }
+
     private BucketConfiguration generalBucketConfig() {
         return BucketConfiguration.builder()
                 .addLimit(Bandwidth.builder()
