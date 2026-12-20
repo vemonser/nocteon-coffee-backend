@@ -240,6 +240,28 @@ WHERE p.slug = b.slug
     HAVING count(*) = 0
   );
 
+-- Additional brewing methods: Turkish, Moka Pot and Filter suitability scores.
+-- Guarded with ON CONFLICT DO NOTHING so dashboard-curated scores are kept.
+INSERT INTO product_brewing_methods (product_id, brewing_method_id, score)
+SELECT p.id, b.id, v.score
+FROM (VALUES
+    ('ethiopia-yirgacheffe', 'turkish', 78),
+    ('ethiopia-yirgacheffe', 'moka-pot', 80),
+    ('ethiopia-yirgacheffe', 'filter', 96),
+    ('colombia-huila',       'turkish', 84),
+    ('colombia-huila',       'moka-pot', 90),
+    ('colombia-huila',       'filter', 88),
+    ('kenya-nyeri',          'turkish', 82),
+    ('kenya-nyeri',          'moka-pot', 84),
+    ('kenya-nyeri',          'filter', 91),
+    ('brazil-mogiana',       'turkish', 98),
+    ('brazil-mogiana',       'moka-pot', 94),
+    ('brazil-mogiana',       'filter', 86)
+) AS v(product_slug, method_slug, score)
+JOIN products p ON p.slug = v.product_slug
+JOIN brewing_methods b ON b.slug = v.method_slug
+ON CONFLICT (product_id, brewing_method_id) DO NOTHING;
+
 -- =========================================================
 -- RE-INDEXING IS A RUNTIME STEP, NOT A MIGRATION STEP
 -- =========================================================

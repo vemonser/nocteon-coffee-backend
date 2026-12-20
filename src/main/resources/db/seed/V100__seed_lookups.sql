@@ -214,28 +214,40 @@ INSERT INTO brewing_methods(slug) VALUES
 ('chemex'),
 ('aeropress'),
 ('french-press'),
-('cold-brew');
+('cold-brew'),
+('turkish'),
+('moka-pot'),
+('filter');
 
 INSERT INTO brewing_method_translations
 (brewing_method_id,language,name,description)
 VALUES
-(1,'en','V60',''),
-(1,'ar','V60',''),
+(1,'en','V60','Use a medium-fine grind and a 1:15 coffee-to-water ratio with water at 92–96°C. Bloom for 30 seconds, then pour in gentle circles; total brew time about 2:30–3:00.'),
+(1,'ar','V60','استخدم طحنة متوسطة ناعمة ونسبة 1:15 قهوة إلى ماء بحرارة 92–96°م. بلّل القهوة لمدة 30 ثانية ثم اسكب بحركة دائرية هادئة؛ زمن التحضير حوالي 2:30–3:00.'),
 
-(2,'en','Espresso',''),
-(2,'ar','إسبريسو',''),
+(2,'en','Espresso','Use a fine grind and dose about 18 g for a double shot. Aim for roughly 36 g of espresso in 25–30 seconds at 9 bar.'),
+(2,'ar','إسبريسو','استخدم طحنة ناعمة وحوالي 18 جرام للجرعة المزدوجة. استهدف حوالي 36 جرام إسبريسو في 25–30 ثانية عند 9 بار.'),
 
-(3,'en','Chemex',''),
-(3,'ar','كيميكس',''),
+(3,'en','Chemex','Use a medium-coarse grind and a 1:15 ratio with 92–96°C water. Rinse the filter, bloom for 30–45 seconds, then pour slowly; total brew time about 4–5 minutes.'),
+(3,'ar','كيميكس','استخدم طحنة متوسطة خشنة ونسبة 1:15 بماء 92–96°م. اشطف الفلتر وبلّل القهوة 30–45 ثانية ثم اسكب ببطء؛ زمن التحضير حوالي 4–5 دقائق.'),
 
-(4,'en','Aeropress',''),
-(4,'ar','إيروبرس',''),
+(4,'en','Aeropress','Use a medium-fine grind and a 1:14 ratio with water at 85–92°C. Steep for 1–2 minutes, then press gently for about 30 seconds.'),
+(4,'ar','إيروبرس','استخدم طحنة متوسطة ناعمة ونسبة 1:14 بماء 85–92°م. انقع لمدة 1–2 دقيقة ثم اضغط بلطف لمدة 30 ثانية تقريباً.'),
 
-(5,'en','French Press',''),
-(5,'ar','فرنش برس',''),
+(5,'en','French Press','Use a coarse grind and a 1:15 ratio with water at 92–96°C. Steep for 4 minutes, then press the plunger slowly.'),
+(5,'ar','فرنش برس','استخدم طحنة خشنة ونسبة 1:15 بماء 92–96°م. انقع لمدة 4 دقائق ثم اضغط المكبس ببطء.'),
 
-(6,'en','Cold Brew',''),
-(6,'ar','كولد برو','');
+(6,'en','Cold Brew','Use a coarse grind and a 1:8 coffee-to-water ratio with cold water. Steep in the fridge for 12–18 hours, then strain and dilute to taste.'),
+(6,'ar','كولد برو','استخدم طحنة خشنة ونسبة 1:8 قهوة إلى ماء بارد. انقع في الثلاجة 12–18 ساعة ثم صفِّه وخففه حسب الرغبة.'),
+
+(7,'en','Turkish','Use a fine grind like powder and a 1:10 ratio with cold water. Heat gently while stirring, remove from heat just before it boils, and let the grounds settle before serving.'),
+(7,'ar','قهوة تركي','استخدم طحنة ناعمة جداً مثل البودرة ونسبة 1:10 مع ماء بارد. سخّن بهدوء مع التحريك ثم ارفع عن النار قبل الغليان ودع التفلة تستقر قبل التقديم.'),
+
+(8,'en','Moka Pot','Use a fine-medium grind and fill the basket without tamping. Add hot water to the base, heat on low, and remove from the heat as soon as the coffee starts to flow strongly.'),
+(8,'ar','موكا بوت','استخدم طحنة ناعمة متوسطة واملأ السلة دون ضغط. أضف ماء ساخناً إلى القاعدة وسخّن على نار هادئة ثم ارفع عن النار بمجرد أن يبدأ القهوة بالتدفق بقوة.'),
+
+(9,'en','Filter','Use a medium grind and a 1:15–1:16 ratio with water at 92–96°C. Bloom briefly, then brew steadily for about 3–4 minutes.'),
+(9,'ar','فلتر','استخدم طحنة متوسطة ونسبة 1:15–1:16 بماء 92–96°م. بلّل القهوة قليلاً ثم أكمل التحضير بانتظام لمدة 3–4 دقائق.');
 
 -- =========================================================
 -- Pairings
@@ -286,3 +298,27 @@ VALUES
 
 (3,'en','Coffee Culture'),
 (3,'ar','ثقافة القهوة');
+
+-- =========================================================
+-- Store policies (draft placeholders, unpublished)
+-- =========================================================
+-- Approved policy copy must be entered and published from the dashboard.
+-- Keeping these drafts unpublished ensures the assistant never serves
+-- placeholder wording as a real store policy.
+
+INSERT INTO store_policies (slug, is_published, version) VALUES
+('returns', false, 1),
+('usage', false, 1),
+('shipping', false, 1);
+
+INSERT INTO store_policy_translations (policy_id, language, title, content)
+SELECT p.id, v.language, v.title, v.content
+FROM store_policies p
+JOIN (VALUES
+    ('returns', 'en', 'Returns & Refunds', 'Draft policy placeholder — replace with the approved return and refund policy from the dashboard before publishing.'),
+    ('returns', 'ar', 'الإرجاع والاسترداد', 'مسودة مؤقتة — استبدلها بسياسة الإرجاع والاسترداد المعتمدة من لوحة التحكم قبل النشر.'),
+    ('usage', 'en', 'Usage & Terms', 'Draft policy placeholder — replace with the approved usage terms from the dashboard before publishing.'),
+    ('usage', 'ar', 'الاستخدام والشروط', 'مسودة مؤقتة — استبدلها بشروط الاستخدام المعتمدة من لوحة التحكم قبل النشر.'),
+    ('shipping', 'en', 'Shipping', 'Draft policy placeholder — replace with the approved shipping policy from the dashboard before publishing.'),
+    ('shipping', 'ar', 'الشحن', 'مسودة مؤقتة — استبدلها بسياسة الشحن المعتمدة من لوحة التحكم قبل النشر.')
+) AS v(slug, language, title, content) ON p.slug = v.slug;

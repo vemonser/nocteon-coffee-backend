@@ -130,3 +130,60 @@ ALTER TABLE ONLY public.journal_posts
 
 ALTER TABLE ONLY public.product_journal_posts
     ADD CONSTRAINT product_journal_posts_pkey PRIMARY KEY (product_id, journal_post_id);
+
+-- =========================================================
+-- Store policies (dashboard-managed, bilingual, published flag)
+-- =========================================================
+
+CREATE TABLE public.store_policies (
+    id bigint NOT NULL,
+    slug character varying(100) NOT NULL,
+    is_published boolean DEFAULT false NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+CREATE TABLE public.store_policy_translations (
+    id bigint NOT NULL,
+    policy_id bigint NOT NULL,
+    language character varying(10) NOT NULL,
+    title character varying(200) NOT NULL,
+    content text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE SEQUENCE public.store_policies_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+CREATE SEQUENCE public.store_policy_translations_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.store_policies_id_seq OWNED BY public.store_policies.id;
+ALTER SEQUENCE public.store_policy_translations_id_seq OWNED BY public.store_policy_translations.id;
+
+ALTER TABLE ONLY public.store_policies ALTER COLUMN id SET DEFAULT nextval('public.store_policies_id_seq'::regclass);
+ALTER TABLE ONLY public.store_policy_translations ALTER COLUMN id SET DEFAULT nextval('public.store_policy_translations_id_seq'::regclass);
+
+ALTER TABLE ONLY public.store_policies
+    ADD CONSTRAINT store_policies_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.store_policies
+    ADD CONSTRAINT store_policies_slug_key UNIQUE (slug);
+
+ALTER TABLE ONLY public.store_policy_translations
+    ADD CONSTRAINT store_policy_translations_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.store_policy_translations
+    ADD CONSTRAINT store_policy_translations_policy_id_language_key UNIQUE (policy_id, language);
+
+CREATE INDEX idx_store_policies_deleted_at ON public.store_policies USING btree (deleted_at);
+CREATE INDEX idx_store_policy_translations_policy ON public.store_policy_translations USING btree (policy_id);

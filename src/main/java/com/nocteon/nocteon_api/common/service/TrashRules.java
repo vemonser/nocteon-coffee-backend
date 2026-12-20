@@ -64,6 +64,7 @@ public class TrashRules {
         REVIEWS("reviews"),
         ROAST_LEVELS("roast_levels"),
         SHIPPING_ZONES("shipping_zones"),
+        STORE_POLICIES("store_policies"),
         TASTING_NOTES("tasting_notes"),
         USERS("users");
 

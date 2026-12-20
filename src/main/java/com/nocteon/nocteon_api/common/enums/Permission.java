@@ -177,6 +177,12 @@ public enum Permission {
     // a content moderator or customer role.
     FINANCE_RECONCILE("finance:reconcile"),
 
+    // Store policies (dashboard-managed bilingual content; published only is served to AI).
+    POLICY_READ("policy:read"),
+    POLICY_CREATE("policy:create"),
+    POLICY_UPDATE("policy:update"),
+    POLICY_DELETE("policy:delete"),
+
     // AI
     // Rebuilding the vector index re-embeds the whole catalog, so it is not gated behind
     // product:update — only an admin pays that cost.

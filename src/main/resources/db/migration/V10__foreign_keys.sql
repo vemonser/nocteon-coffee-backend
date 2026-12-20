@@ -230,3 +230,6 @@ ALTER TABLE ONLY public.cod_settlement_items
 
 ALTER TABLE ONLY public.cod_settlement_items
     ADD CONSTRAINT cod_settlement_items_order_id_fkey FOREIGN KEY (order_id) REFERENCES public.orders(id);
+
+ALTER TABLE ONLY public.store_policy_translations
+    ADD CONSTRAINT store_policy_translations_policy_id_fkey FOREIGN KEY (policy_id) REFERENCES public.store_policies(id) ON DELETE CASCADE;
