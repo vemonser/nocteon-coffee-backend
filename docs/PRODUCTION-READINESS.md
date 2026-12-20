@@ -4,7 +4,7 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1319 tests, 0 failures, 0 errors (main @ 4aa6228, 2026-12-20).
+- `./mvnw -B verify` — 1319 tests, 0 failures, 0 errors (main @ 7db728f, 2026-12-20).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -134,7 +134,10 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
   DISCREPANCY with a mandatory resolution note (MATCHED batches are not
   resolvable; only DISCREPANCY moves to RESOLVED). Creation/resolution are
   audited as `COD_SETTLEMENT_CREATED` / `COD_SETTLEMENT_RESOLVED`
-  (`CodSettlementIntegrationTest`). New `finance:reconcile` permission is
+  (`CodSettlementIntegrationTest`). Concurrent constraint collisions are translated to
+  409 `DUPLICATE_SETTLEMENT_REFERENCE` / `SETTLEMENT_CONFLICT`; replay counters use an
+  atomic increment and manual reconciliation shares the scheduler lock (`RECONCILIATION_RUNNING`).
+  New `finance:reconcile` permission is
   granted to ADMIN only and added to sensitive-permission tracking.
 - Paymob webhook inbox + replay: every webhook is stored raw before processing
   in `payment_webhook_events` (V35; raw body, HMAC, transaction/order ids,
