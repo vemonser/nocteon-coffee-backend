@@ -11,7 +11,7 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B verify` — 1319 tests, 0 failures, 0 errors (main @ 98351b8, 2026-12-20).
+- `./mvnw -B clean verify` — 1446 tests, 0 failures, 0 errors (2026-12-20).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -174,6 +174,38 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
   full sets REFUNDED (`OrderRefundServiceTest`).
 - Secret scanning: `.gitleaks.toml` + CI job; rotation runbook in
   `docs/SECRET-ROTATION.md`.
+- AI shopping assistant backend (streaming, policies, brewing suitability,
+  owner orders, confirmed cart proposals):
+  - `POST /api/ai/chat/stream` returns SSE (`text.delta`, `products`,
+    `cart.proposal`, `cart.confirmed`, `error`, `done`) and replaces the old
+    JSON `POST /api/ai/chat`; `GET /history`, `DELETE /session`,
+    `POST /cart/confirm` and `POST /cart/cancel` stay behind `AI_ENABLED` /
+    `AI_CHATBOT_ENABLED`. Chat has a dedicated 30-requests/5-minutes bucket.
+  - Tools: existing catalog search/details/guides plus
+    `find_products_for_brewing_method` (0–100 scores mapped to labels;
+    numeric scores never reach the model), `get_store_policy` (published only),
+    owner-scoped `get_my_orders` / `get_order_status` from the JWT (guests are
+    told to log in), and `propose_add_to_cart` / `confirm_cart_proposal`
+    (Redis pending proposal, 10-minute TTL, single-use atomic consume; guest
+    gets `GUEST_LOCAL` action, authenticated gets `SERVER_CART`; concurrent
+    confirms add once; failed/expired/mismatched proposals are opaque 404).
+  - Store policy dashboard API `/api/dashboard/policies` (list/get/create/
+    update/soft-delete/restore/permanent) gated by ADMIN `policy:*`
+    permissions, bilingual ar/en validation, HTML rejected, version increment,
+    audit rows.
+  - Seeds: `turkish`, `moka-pot`, `filter` brewing methods with AR/EN guides;
+    suitability scores added for the four seeded coffees (Brazil Mogiana
+    Turkish 98 / Filter 86 / Moka Pot 94); three unpublished draft policies
+    (`returns`, `usage`, `shipping`) waiting for approved copy. Re-run
+    `POST /api/dashboard/ai/reindex` after seed/catalog changes.
+  - Tests: `AiChatServiceTest`, `AiChatStreamIntegrationTest`,
+    `AiChatStreamDisabledIntegrationTest`, `AiChatFunctionsTest`,
+    `AiChatPromptContractTest`, `CartProposalStoreTest`,
+    `CartProposalServiceTest`, `AiCartConfirmationIntegrationTest`,
+    `CustomerOrderLookupTest`/`CustomerOrderLookupIntegrationTest`,
+    `StorePolicyCrudIntegrationTest`, `StorePolicyLookupServiceTest`,
+    `AiAssistantSeedDataTest`, `BrewingSuitabilityTest`,
+    `BrewingMethodAliasesTest`.
 
 ## Deploy blockers (must)
 
@@ -219,6 +251,12 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
 - [ ] Confirm the app logs at INFO in prod and does not log SQL bind values.
 - [ ] Confirm the dashboard origin is in CORS and the storefront can reach
       `/api/settings`, `/api/cart`, `/api/orders`.
+- [ ] AI assistant follow-ups before storefront launch: implement the Next.js
+      BFF adapter + Vercel AI SDK widget/confirmation card/guest local cart
+      (separate plan); dashboard policy CRUD UI (separate plan); replace the
+      unpublished policy drafts with approved Arabic/English copy; verify live
+      streaming + tool calling against the configured Groq/Ollama chat model;
+      call `POST /api/dashboard/ai/reindex` after seed/catalog changes.
 
 ## Post-deploy smoke
 
