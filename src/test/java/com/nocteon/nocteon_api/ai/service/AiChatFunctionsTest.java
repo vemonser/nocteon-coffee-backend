@@ -16,6 +16,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.support.TransactionOperations;
 
+import com.nocteon.nocteon_api.auth.entity.User;
+import com.nocteon.nocteon_api.auth.security.UserPrincipal;
 import com.nocteon.nocteon_api.brewingMethod.entity.BrewingMethod;
 import com.nocteon.nocteon_api.brewingMethod.entity.BrewingMethodTranslation;
 import com.nocteon.nocteon_api.brewingMethod.repository.BrewingMethodRepository;
@@ -27,6 +29,7 @@ import com.nocteon.nocteon_api.origin.entity.Origin;
 import com.nocteon.nocteon_api.origin.entity.OriginTranslation;
 import com.nocteon.nocteon_api.processingMethod.entity.ProcessingMethod;
 import com.nocteon.nocteon_api.processingMethod.entity.ProcessingMethodTranslation;
+import com.nocteon.nocteon_api.order.service.CustomerOrderLookup;
 import com.nocteon.nocteon_api.product.dto.response.ProductCardResponse;
 import com.nocteon.nocteon_api.product.entity.CoffeeDetails;
 import com.nocteon.nocteon_api.product.entity.Product;
@@ -55,6 +58,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -78,6 +82,7 @@ class AiChatFunctionsTest {
     @Mock private BrewingMethodRepository brewingMethodRepository;
     @Mock private ProductBrewingMethodRepository productBrewingMethodRepository;
     @Mock private StorePolicyRepository storePolicyRepository;
+    @Mock private CustomerOrderLookup customerOrderLookup;
     @Mock private TransactionOperations transactions;
 
     private AiChatFunctions functions;
@@ -109,7 +114,8 @@ class AiChatFunctionsTest {
                 new BrewingGuideLookup(brewingMethodRepository),
                 new ProductCardBuilder(productRepository, productResponseMapper, transactions),
                 new BrewingSuitabilityService(brewingMethodRepository, productBrewingMethodRepository),
-                policyLookup);
+                policyLookup,
+                customerOrderLookup);
     }
 
     /** Similarities in the order the vector store returned them, which is not sorted. */
@@ -667,6 +673,44 @@ class AiChatFunctionsTest {
         AiChatFunctions turn = newFunctions(policyLookup).newTurn(TURN);
 
         assertThat(turn.getStorePolicy("returns")).isEqualTo(AiChatFunctions.POLICY_UNAVAILABLE);
+    }
+
+    // --- get_my_orders / get_order_status --------------------------------------------------------
+
+    @Test
+    void guestOrderToolsReturnLoginInstructionWithoutCallingRepository() {
+        AiChatFunctions turn = functions.newTurn(new AiTurnContext("s1", "t-guest", null, EN));
+
+        assertThat(turn.getMyOrders(5)).isEqualTo(CustomerOrderLookup.LOGIN_REQUIRED);
+        assertThat(turn.getOrderStatus("ORD-1")).isEqualTo(CustomerOrderLookup.LOGIN_REQUIRED);
+        verifyNoInteractions(customerOrderLookup);
+    }
+
+    @Test
+    void authenticatedOrderToolsUseJwtUserIdAndLanguage() {
+        UserPrincipal principal = UserPrincipal.create(User.builder()
+                .id(42L).role("CUSTOMER").email("order-user@example.test").username("order-user").build());
+        when(customerOrderLookup.recentOrders(42L, 5, "ar")).thenReturn("RECENT");
+        when(customerOrderLookup.orderStatus(42L, "ORD-1", "ar")).thenReturn("STATUS");
+        AiChatFunctions turn = functions.newTurn(
+                new AiTurnContext("s1", "t-auth", principal, "ar"));
+
+        assertThat(turn.getMyOrders(5)).isEqualTo("RECENT");
+        assertThat(turn.getOrderStatus("ORD-1")).isEqualTo("STATUS");
+        verify(customerOrderLookup).recentOrders(42L, 5, "ar");
+        verify(customerOrderLookup).orderStatus(42L, "ORD-1", "ar");
+    }
+
+    @Test
+    void orderToolsNeverThrow() {
+        UserPrincipal principal = UserPrincipal.create(User.builder()
+                .id(42L).role("CUSTOMER").email("order-user@example.test").username("order-user").build());
+        when(customerOrderLookup.recentOrders(42L, 3, EN)).thenThrow(new RuntimeException("db down"));
+        when(customerOrderLookup.orderStatus(42L, "ORD-1", EN)).thenThrow(new RuntimeException("db down"));
+        AiChatFunctions turn = functions.newTurn(new AiTurnContext("s1", "t-err", principal, EN));
+
+        assertThat(turn.getMyOrders(3)).isEqualTo(CustomerOrderLookup.ORDER_UNAVAILABLE);
+        assertThat(turn.getOrderStatus("ORD-1")).isEqualTo(CustomerOrderLookup.ORDER_UNAVAILABLE);
     }
 
     // --- fixtures ---------------------------------------------------------------------------------

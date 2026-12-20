@@ -26,6 +26,7 @@ import com.nocteon.nocteon_api.ai.config.AiProperties;
 import com.nocteon.nocteon_api.ai.dto.response.ChatResponse;
 import com.nocteon.nocteon_api.ai.exception.AiUnavailableException;
 import com.nocteon.nocteon_api.brewingMethod.repository.BrewingMethodRepository;
+import com.nocteon.nocteon_api.order.service.CustomerOrderLookup;
 import com.nocteon.nocteon_api.product.dto.response.ProductCardResponse;
 import com.nocteon.nocteon_api.product.entity.Product;
 import com.nocteon.nocteon_api.product.enums.ProductType;
@@ -80,6 +81,7 @@ class AiChatServiceTest {
     @Mock private BrewingMethodRepository brewingMethodRepository;
     @Mock private ProductBrewingMethodRepository productBrewingMethodRepository;
     @Mock private StorePolicyRepository storePolicyRepository;
+    @Mock private CustomerOrderLookup customerOrderLookup;
     @Mock private TransactionOperations transactions;
 
     private MessageSource messageSource;
@@ -108,7 +110,8 @@ class AiChatServiceTest {
                 new BrewingGuideLookup(brewingMethodRepository),
                 new ProductCardBuilder(productRepository, productResponseMapper, transactions),
                 new BrewingSuitabilityService(brewingMethodRepository, productBrewingMethodRepository),
-                new StorePolicyLookupService(storePolicyRepository)));
+                new StorePolicyLookupService(storePolicyRepository),
+                customerOrderLookup));
 
         service = new AiChatService(chatModel, sessionStore, functions, properties, messageSource);
     }
@@ -439,13 +442,16 @@ class AiChatServiceTest {
 
         assertThat(registered).containsExactlyInAnyOrder(
                 "search_products", "get_product_details", "get_brewing_guide",
-                "find_products_for_brewing_method", "get_store_policy");
+                "find_products_for_brewing_method", "get_store_policy",
+                "get_my_orders", "get_order_status");
         assertThat(AiChatService.SYSTEM_PROMPT)
                 .contains("search_products")
                 .contains("get_product_details")
                 .contains("get_brewing_guide")
                 .contains("find_products_for_brewing_method")
-                .contains("get_store_policy");
+                .contains("get_store_policy")
+                .contains("get_my_orders")
+                .contains("get_order_status");
     }
 
     /**

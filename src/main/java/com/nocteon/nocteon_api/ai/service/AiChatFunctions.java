@@ -8,6 +8,7 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import com.nocteon.nocteon_api.order.service.CustomerOrderLookup;
 import com.nocteon.nocteon_api.product.dto.response.ProductCardResponse;
 
 import lombok.RequiredArgsConstructor;
@@ -119,6 +120,7 @@ public class AiChatFunctions {
     private final ProductCardBuilder cards;
     private final BrewingSuitabilityService brewingSuitability;
     private final StorePolicyLookupService storePolicyLookup;
+    private final CustomerOrderLookup customerOrderLookup;
     private AiTurnContext context;
 
     /**
@@ -131,7 +133,8 @@ public class AiChatFunctions {
      */
     public AiChatFunctions newTurn(AiTurnContext context) {
         AiChatFunctions turn = new AiChatFunctions(
-                catalogSearch, factSheet, brewingGuides, cards, brewingSuitability, storePolicyLookup);
+                catalogSearch, factSheet, brewingGuides, cards, brewingSuitability, storePolicyLookup,
+                customerOrderLookup);
         turn.context = context;
         return turn;
     }
@@ -319,6 +322,45 @@ public class AiChatFunctions {
             log.warn("Brewing guide unavailable for method {}, reporting nothing: {}",
                     method, e.getMessage());
             return BrewingGuideLookup.UNKNOWN_BREWING_METHOD;
+        }
+    }
+
+    @Tool(name = "get_my_orders",
+            description = """
+                    List the logged-in visitor's own recent orders with status and item summaries. \
+                    Use only when the visitor asks about their orders. If the result says the \
+                    visitor is not logged in, ask them to log in and do not invent order details.""")
+    public String getMyOrders(
+            @ToolParam(description = "How many recent orders to list, 1 to 5")
+            Integer limit) {
+        if (context == null || context.principal() == null) {
+            return CustomerOrderLookup.LOGIN_REQUIRED;
+        }
+        try {
+            return customerOrderLookup.recentOrders(context.userId(), limit, context.language());
+        } catch (Exception e) {
+            log.warn("Order lookup unavailable for recent orders: {}", e.getMessage());
+            return CustomerOrderLookup.ORDER_UNAVAILABLE;
+        }
+    }
+
+    @Tool(name = "get_order_status",
+            description = """
+                    Read the status, payment status, items and shipment/tracking facts for one \
+                    order number belonging to the logged-in visitor. If the result says the visitor \
+                    is not logged in, ask them to log in first; if no order matches, say so without \
+                    guessing.""")
+    public String getOrderStatus(
+            @ToolParam(description = "The order number, e.g. 'ORD-2026-000123'")
+            String orderNumber) {
+        if (context == null || context.principal() == null) {
+            return CustomerOrderLookup.LOGIN_REQUIRED;
+        }
+        try {
+            return customerOrderLookup.orderStatus(context.userId(), orderNumber, context.language());
+        } catch (Exception e) {
+            log.warn("Order lookup unavailable for status: {}", e.getMessage());
+            return CustomerOrderLookup.ORDER_UNAVAILABLE;
         }
     }
 
