@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -15,6 +16,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +24,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionOperations;
 
 import com.nocteon.nocteon_api.ai.service.AiTurnContext;
 import com.nocteon.nocteon_api.auth.entity.User;
@@ -39,6 +43,7 @@ import com.nocteon.nocteon_api.product.entity.ProductOptionValueTranslation;
 import com.nocteon.nocteon_api.product.entity.ProductTranslation;
 import com.nocteon.nocteon_api.product.entity.ProductVariant;
 import com.nocteon.nocteon_api.product.repository.ProductVariantRepository;
+import com.nocteon.nocteon_api.cart.proposal.VariantChoiceRequiredException;
 
 @ExtendWith(MockitoExtension.class)
 class CartProposalServiceTest {
@@ -46,12 +51,17 @@ class CartProposalServiceTest {
     @Mock private ProductVariantRepository variantRepository;
     @Mock private CartProposalStore proposalStore;
     @Mock private CartService cartService;
+    @Mock private TransactionOperations transactions;
 
     private CartProposalService service;
 
     @BeforeEach
     void setUp() {
-        service = new CartProposalService(variantRepository, proposalStore, cartService);
+        lenient().when(transactions.execute(any())).thenAnswer(invocation -> {
+            TransactionCallback<?> callback = invocation.getArgument(0);
+            return callback.doInTransaction(null);
+        });
+        service = new CartProposalService(variantRepository, proposalStore, cartService, transactions);
     }
 
     private static UserPrincipal principal(long id) {
@@ -148,6 +158,124 @@ class CartProposalServiceTest {
     }
 
     @Test
+    void redisProposalSaveHappensOutsideDatabaseTransaction() {
+        AtomicBoolean inTransaction = new AtomicBoolean(false);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            inTransaction.set(true);
+            try {
+                TransactionCallback<?> callback = invocation.getArgument(0);
+                return callback.doInTransaction(null);
+            } finally {
+                inTransaction.set(false);
+            }
+        }).when(transactions).execute(any());
+        when(variantRepository.findById(10L)).thenReturn(Optional.of(variantWithOptions()));
+        org.mockito.Mockito.doAnswer(invocation -> {
+            assertThat(inTransaction).isFalse();
+            return null;
+        }).when(proposalStore).save(any());
+
+        service.propose(10L, 1, new AiTurnContext("s1", "t", null, "en"));
+
+        verify(proposalStore).save(any());
+    }
+
+    @Test
+    void redisConsumeHappensOutsideDatabaseTransaction() {
+        AtomicBoolean inTransaction = new AtomicBoolean(false);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            inTransaction.set(true);
+            try {
+                TransactionCallback<?> callback = invocation.getArgument(0);
+                return callback.doInTransaction(null);
+            } finally {
+                inTransaction.set(false);
+            }
+        }).when(transactions).execute(any());
+        when(proposalStore.consume("p1")).thenAnswer(invocation -> {
+            assertThat(inTransaction).isFalse();
+            return Optional.of(proposal("s1", null, "turn-1", 1, Instant.now().plusSeconds(60), 10L));
+        });
+        when(variantRepository.findById(10L)).thenAnswer(invocation -> {
+            assertThat(inTransaction).isTrue();
+            return Optional.of(variantWithOptions());
+        });
+
+        service.confirm("p1", "s1", null, null);
+
+        verify(proposalStore).consume("p1");
+        verify(variantRepository).findById(10L);
+    }
+
+    @Test
+    void proposeRejectsMultipleActiveVariantsWithoutVisitorSelection() {
+        ProductVariant chosen = variantWithOptions();
+        ProductVariant other = ProductVariant.builder()
+                .id(20L)
+                .product(chosen.getProduct())
+                .sku("SKU-20")
+                .price(new BigDecimal("200.00"))
+                .stockQuantity(3)
+                .isActive(true)
+                .build();
+        when(variantRepository.findById(10L)).thenReturn(Optional.of(chosen));
+        when(variantRepository.findByProductId(1L)).thenReturn(List.of(chosen, other));
+
+        assertThatThrownBy(() -> service.propose(10L, 1,
+                new AiTurnContext("s1", "t", null, "en"), null))
+                .isInstanceOf(VariantChoiceRequiredException.class)
+                .hasMessageContaining("variantId=10")
+                .hasMessageContaining("variantId=20")
+                .hasMessageContaining("Ask the visitor");
+        verify(proposalStore, never()).save(any());
+    }
+
+    @Test
+    void proposeRejectsMultipleActiveVariantsWhenSelectionDoesNotMatchChosenVariant() {
+        ProductVariant chosen = variantWithOptions();
+        ProductVariant other = ProductVariant.builder()
+                .id(20L)
+                .product(chosen.getProduct())
+                .sku("SKU-20")
+                .price(new BigDecimal("200.00"))
+                .stockQuantity(3)
+                .isActive(true)
+                .build();
+        when(variantRepository.findById(10L)).thenReturn(Optional.of(chosen));
+        when(variantRepository.findByProductId(1L)).thenReturn(List.of(chosen, other));
+
+        assertThatThrownBy(() -> service.propose(10L, 1,
+                new AiTurnContext("s1", "t", null, "en"), "500g"))
+                .isInstanceOf(VariantChoiceRequiredException.class)
+                .hasMessageContaining("variantId=10");
+        verify(proposalStore, never()).save(any());
+    }
+
+    @Test
+    void proposeAcceptsMultipleVariantsWhenVisitorSelectionMatchesChosenVariant() {
+        ProductVariant chosen = variantWithOptions();
+        ProductVariant other = ProductVariant.builder()
+                .id(20L)
+                .product(chosen.getProduct())
+                .sku("SKU-20")
+                .price(new BigDecimal("200.00"))
+                .stockQuantity(3)
+                .isActive(true)
+                .build();
+        when(variantRepository.findById(10L)).thenReturn(Optional.of(chosen));
+        when(variantRepository.findByProductId(1L)).thenReturn(List.of(chosen, other));
+
+        CartProposalResponse response = service.propose(10L, 1,
+                new AiTurnContext("s1", "t", null, "en"), "250g");
+        assertThat(response.getVariantId()).isEqualTo(10L);
+
+        CartProposalResponse arabicDigits = service.propose(10L, 1,
+                new AiTurnContext("s1", "t", null, "en"), "٢٥٠");
+        assertThat(arabicDigits.getVariantId()).isEqualTo(10L);
+        verify(proposalStore, org.mockito.Mockito.times(2)).save(any());
+    }
+
+    @Test
     void proposeUsesStandardLabelWhenVariantHasNoOptions() {
         ProductVariant variant = variantWithOptions();
         variant.setOptionValues(Set.of());
@@ -197,6 +325,41 @@ class CartProposalServiceTest {
         assertThat(response.getCartTotal()).isNull();
         verify(proposalStore).consume("p1");
         verifyNoInteractions(cartService);
+    }
+
+    @Test
+    void confirmLatestUsesLatestPendingProposalForOwnerSession() {
+        when(proposalStore.findLatestProposalId(null, "s1")).thenReturn(Optional.of("p1"));
+        when(proposalStore.consume("p1")).thenReturn(Optional.of(
+                proposal("s1", null, "turn-1", 2, Instant.now().plusSeconds(60), 10L)));
+        when(variantRepository.findById(10L)).thenReturn(Optional.of(variantWithOptions()));
+
+        CartConfirmationResponse response = service.confirmLatest("s1", null, "turn-2");
+
+        assertThat(response.getChannel()).isEqualTo(CartConfirmationChannel.GUEST_LOCAL);
+        assertThat(response.getProposalId()).isEqualTo("p1");
+        verify(proposalStore).findLatestProposalId(null, "s1");
+        verify(proposalStore).consume("p1");
+    }
+
+    @Test
+    void confirmLatestRejectsSameTurnLatestProposal() {
+        when(proposalStore.findLatestProposalId(null, "s1")).thenReturn(Optional.of("p1"));
+        when(proposalStore.consume("p1")).thenReturn(Optional.of(
+                proposal("s1", null, "turn-1", 1, Instant.now().plusSeconds(60), 10L)));
+
+        assertThatThrownBy(() -> service.confirmLatest("s1", null, "turn-1"))
+                .isInstanceOf(CartProposalNotFoundException.class);
+        verifyNoInteractions(cartService);
+    }
+
+    @Test
+    void confirmLatestWithoutPendingProposalIsNotFound() {
+        when(proposalStore.findLatestProposalId(null, "s1")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.confirmLatest("s1", null, "turn-2"))
+                .isInstanceOf(CartProposalNotFoundException.class);
+        verify(proposalStore, never()).consume(any());
     }
 
     @Test

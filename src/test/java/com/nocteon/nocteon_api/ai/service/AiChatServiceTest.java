@@ -71,6 +71,7 @@ class AiChatServiceTest {
     private static final String UNAVAILABLE_KEY = "ai.chat.unavailable";
     private static final String EN = "en";
     private static final String AR = "ar";
+    private static final String SID = "11111111-1111-1111-1111-111111111111";
 
     @Mock private ChatModel chatModel;
     @Mock private AiChatSessionStore sessionStore;
@@ -184,15 +185,44 @@ class AiChatServiceTest {
         when(chatModel.stream(any(Prompt.class)))
                 .thenReturn(Flux.just(reply("Hel"), reply("lo")));
 
-        AiChatStream stream = service.stream("hi", "s1", EN, null);
+        AiChatStream stream = service.stream("hi", SID, EN, null);
 
-        assertThat(stream.sessionId()).isEqualTo("s1");
+        assertThat(stream.sessionId()).isEqualTo(SID);
         assertThat(collect(stream))
                 .containsExactly(
                         new AiChatStreamEvent.TextDelta("Hel"),
                         new AiChatStreamEvent.TextDelta("lo"),
-                        new AiChatStreamEvent.Done("s1", "stop"));
-        verify(sessionStore).append("s1", "hi", "Hello");
+                        new AiChatStreamEvent.Done(SID, "stop"));
+        verify(sessionStore).append(null, SID, "hi", "Hello");
+    }
+
+    @Test
+    void guestNonUuidSessionIdIsReplacedWithGeneratedUuid() {
+        flags(true, true);
+        streamReturns("Hello");
+
+        AiChatStream stream = service.stream("hi", "caller-chosen", EN, null);
+
+        assertThat(stream.sessionId()).isNotEqualTo("caller-chosen");
+        assertThat(stream.sessionId()).matches(
+                "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+        assertThat(collect(stream)).last()
+                .isEqualTo(new AiChatStreamEvent.Done(stream.sessionId(), "stop"));
+        verify(sessionStore).append(null, stream.sessionId(), "hi", "Hello");
+    }
+
+    @Test
+    void authenticatedStreamUsesPrincipalScopedHistoryAndStoreKey() {
+        flags(true, true);
+        streamReturns("Hello");
+        UserPrincipal principal = UserPrincipal.create(User.builder()
+                .id(42L).role("CUSTOMER").email("u@example.test").username("u").build());
+        when(sessionStore.history(42L, "s1")).thenReturn(List.of());
+
+        collect(service.stream("hi", "s1", EN, principal));
+
+        verify(sessionStore).history(42L, "s1");
+        verify(sessionStore).append(42L, "s1", "hi", "Hello");
     }
 
     @Test
@@ -213,11 +243,11 @@ class AiChatServiceTest {
     void blankMessageEmitsDoneEmptyWithoutCallingModelOrStore() {
         flags(true, true);
 
-        AiChatStream stream = service.stream("   ", "s1", EN, null);
+        AiChatStream stream = service.stream("   ", SID, EN, null);
 
-        assertThat(collect(stream)).containsExactly(new AiChatStreamEvent.Done("s1", "empty"));
+        assertThat(collect(stream)).containsExactly(new AiChatStreamEvent.Done(SID, "empty"));
         verify(chatModel, never()).stream(any(Prompt.class));
-        verify(sessionStore, never()).append(anyString(), anyString(), anyString());
+        verify(sessionStore, never()).append(any(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -242,12 +272,12 @@ class AiChatServiceTest {
     void historyFromStoreIsSentAndSystemMessagesAreDropped() {
         flags(true, true);
         streamReturns("Hello");
-        when(sessionStore.history("s1")).thenReturn(List.of(
+        when(sessionStore.history(null, SID)).thenReturn(List.of(
                 new SystemMessage("old system"),
                 new UserMessage("earlier"),
                 new AssistantMessage("earlier reply")));
 
-        collect(service.stream("hi", "s1", EN, null));
+        collect(service.stream("hi", SID, EN, null));
 
         ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
         verify(chatModel).stream(prompt.capture());
@@ -262,13 +292,13 @@ class AiChatServiceTest {
     void historyStoreFailureStillStreams() {
         flags(true, true);
         streamReturns("Hello");
-        when(sessionStore.history("s1")).thenThrow(new RuntimeException("redis down"));
+        when(sessionStore.history(null, SID)).thenThrow(new RuntimeException("redis down"));
         doThrow(new RuntimeException("redis down"))
-                .when(sessionStore).append(anyString(), anyString(), anyString());
+                .when(sessionStore).append(any(), anyString(), anyString(), anyString());
 
-        assertThat(collect(service.stream("hi", "s1", EN, null)))
+        assertThat(collect(service.stream("hi", SID, EN, null)))
                 .contains(new AiChatStreamEvent.TextDelta("Hello"),
-                        new AiChatStreamEvent.Done("s1", "stop"));
+                        new AiChatStreamEvent.Done(SID, "stop"));
     }
 
     // --- failures ------------------------------------------------------------------------------
@@ -278,13 +308,13 @@ class AiChatServiceTest {
         flags(true, true);
         when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.error(new RuntimeException("ollama down")));
 
-        List<AiChatStreamEvent> events = collect(service.stream("hi", "s1", EN, null));
+        List<AiChatStreamEvent> events = collect(service.stream("hi", SID, EN, null));
 
         assertThat(events).containsExactly(
                 new AiChatStreamEvent.StreamError("AI_UNAVAILABLE",
                         messageSource.getMessage(UNAVAILABLE_KEY, null, Locale.ENGLISH)),
-                new AiChatStreamEvent.Done("s1", "error"));
-        verify(sessionStore, never()).append(anyString(), anyString(), anyString());
+                new AiChatStreamEvent.Done(SID, "error"));
+        verify(sessionStore, never()).append(any(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -292,13 +322,13 @@ class AiChatServiceTest {
         flags(true, true);
         when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.error(new RuntimeException("down")));
 
-        List<AiChatStreamEvent> events = collect(service.stream("مرحبا", "s1", AR, null));
+        List<AiChatStreamEvent> events = collect(service.stream("مرحبا", SID, AR, null));
 
         AiChatStreamEvent.StreamError error = (AiChatStreamEvent.StreamError) events.get(0);
         assertThat(error.message())
                 .isEqualTo(messageSource.getMessage(UNAVAILABLE_KEY, null, Locale.forLanguageTag(AR)))
                 .isNotEqualTo(messageSource.getMessage(UNAVAILABLE_KEY, null, Locale.ENGLISH));
-        verify(sessionStore, never()).append(anyString(), anyString(), anyString());
+        verify(sessionStore, never()).append(any(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -307,14 +337,14 @@ class AiChatServiceTest {
         when(chatModel.stream(any(Prompt.class)))
                 .thenReturn(Flux.concat(Flux.just(reply("Hel")), Flux.error(new RuntimeException("cut"))));
 
-        List<AiChatStreamEvent> events = collect(service.stream("hi", "s1", EN, null));
+        List<AiChatStreamEvent> events = collect(service.stream("hi", SID, EN, null));
 
         assertThat(events).hasSize(3);
         assertThat(events.get(0)).isEqualTo(new AiChatStreamEvent.TextDelta("Hel"));
         assertThat(events.get(1)).isInstanceOf(AiChatStreamEvent.StreamError.class);
         assertThat(events.get(2)).isInstanceOf(AiChatStreamEvent.Done.class);
         assertThat(((AiChatStreamEvent.Done) events.get(2)).finishReason()).isEqualTo("error");
-        verify(sessionStore, never()).append(anyString(), anyString(), anyString());
+        verify(sessionStore, never()).append(any(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -322,12 +352,12 @@ class AiChatServiceTest {
         flags(true, true);
         streamReturns("   ");
 
-        List<AiChatStreamEvent> events = collect(service.stream("hi", "s1", EN, null));
+        List<AiChatStreamEvent> events = collect(service.stream("hi", SID, EN, null));
 
         assertThat(events).hasSize(2);
         assertThat(events.get(0)).isInstanceOf(AiChatStreamEvent.StreamError.class);
-        assertThat(events.get(1)).isEqualTo(new AiChatStreamEvent.Done("s1", "error"));
-        verify(sessionStore, never()).append(anyString(), anyString(), anyString());
+        assertThat(events.get(1)).isEqualTo(new AiChatStreamEvent.Done(SID, "error"));
+        verify(sessionStore, never()).append(any(), anyString(), anyString(), anyString());
     }
 
     // --- products and cart events ----------------------------------------------------------------
@@ -349,13 +379,60 @@ class AiChatServiceTest {
         when(productResponseMapper.buildListResponse(any(), eq(EN)))
                 .thenReturn(ProductCardResponse.builder().slug("yirgacheffe").build());
 
-        List<AiChatStreamEvent> events = collect(service.stream("fruity light roast", "s1", EN, null));
+        List<AiChatStreamEvent> events = collect(service.stream("fruity light roast", SID, EN, null));
 
         assertThat(events).anyMatch(event -> event instanceof AiChatStreamEvent.TextDelta delta
                 && delta.delta().equals("Try yirgacheffe."));
         assertThat(events).anyMatch(event -> event instanceof AiChatStreamEvent.Products products
                 && products.products().stream().anyMatch(card -> "yirgacheffe".equals(card.getSlug())));
-        assertThat(events.get(events.size() - 1)).isEqualTo(new AiChatStreamEvent.Done("s1", "stop"));
+        assertThat(events.get(events.size() - 1)).isEqualTo(new AiChatStreamEvent.Done(SID, "stop"));
+    }
+
+    @Test
+    void errorTailIncludesSideEffectsBeforeErrorAndDone() {
+        flags(true, true);
+        AiChatFunctions turn = realFunctions().newTurn(
+                new AiTurnContext("s1", "turn-1", null, EN));
+
+        when(aiSearchService.isSearchEnabled()).thenReturn(true);
+        when(aiSearchService.semanticCandidates(any(), any(Integer.class)))
+                .thenReturn(Map.of(1L, 0.91));
+        when(productRepository.findAllByIdInWithDetails(anyList()))
+                .thenReturn(List.of(product(1L, "yirgacheffe")));
+        when(productRepository.findBySlugInWithCategory(List.of("yirgacheffe")))
+                .thenReturn(List.of(product(1L, "yirgacheffe")));
+        when(productResponseMapper.buildListResponse(any(), eq(EN)))
+                .thenReturn(ProductCardResponse.builder().slug("yirgacheffe").build());
+        turn.searchProducts("fruity", 1);
+
+        CartProposalResponse proposal = CartProposalResponse.builder()
+                .proposalId("p1").productSlug("yirgacheffe").productName("Yirgacheffe")
+                .variantId(10L).variantLabel("250g").quantity(1)
+                .unitPrice(new BigDecimal("120.00")).totalPrice(new BigDecimal("120.00"))
+                .expiresAt(Instant.parse("2026-12-20T23:00:00Z"))
+                .build();
+        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class),
+                org.mockito.ArgumentMatchers.isNull())).thenReturn(proposal);
+        turn.proposeAddToCart(10L, 1, null);
+
+        CartConfirmationResponse confirmation = CartConfirmationResponse.builder()
+                .proposalId("p1").status("CONFIRMED").channel(CartConfirmationChannel.GUEST_LOCAL)
+                .action(CartActionResponse.builder().variantId(10L).quantity(1)
+                        .productSlug("yirgacheffe").productName("Yirgacheffe")
+                        .variantLabel("250g").unitPrice(new BigDecimal("120.00")).build())
+                .build();
+        when(cartProposalService.confirm("p1", "s1", null, "turn-1")).thenReturn(confirmation);
+        turn.confirmCartProposal("p1");
+
+        List<AiChatStreamEvent> events = service.errorTail(turn, "s1", Locale.ENGLISH);
+
+        assertThat(events).hasSize(5);
+        assertThat(events.get(0)).isInstanceOf(AiChatStreamEvent.Products.class);
+        assertThat(events.get(1)).isEqualTo(new AiChatStreamEvent.CartProposal(proposal));
+        assertThat(events.get(2)).isEqualTo(new AiChatStreamEvent.CartConfirmed(confirmation));
+        assertThat(events.get(3)).isEqualTo(new AiChatStreamEvent.StreamError("AI_UNAVAILABLE",
+                messageSource.getMessage(UNAVAILABLE_KEY, null, Locale.ENGLISH)));
+        assertThat(events.get(4)).isEqualTo(new AiChatStreamEvent.Done("s1", "error"));
     }
 
     @Test
@@ -381,8 +458,9 @@ class AiChatServiceTest {
                 .unitPrice(new BigDecimal("120.00")).totalPrice(new BigDecimal("120.00"))
                 .expiresAt(Instant.parse("2026-12-20T23:00:00Z"))
                 .build();
-        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class))).thenReturn(proposal);
-        turn.proposeAddToCart(10L, 1);
+        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class),
+                org.mockito.ArgumentMatchers.isNull())).thenReturn(proposal);
+        turn.proposeAddToCart(10L, 1, null);
 
         CartConfirmationResponse confirmation = CartConfirmationResponse.builder()
                 .proposalId("p1").status("CONFIRMED").channel(CartConfirmationChannel.GUEST_LOCAL)

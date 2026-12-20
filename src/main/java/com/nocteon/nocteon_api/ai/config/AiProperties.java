@@ -30,4 +30,7 @@ public class AiProperties {
 
     /** Enables the AI shopping assistant. */
     private boolean chatbotEnabled;
+
+    /** SSE stream timeout in milliseconds before the server emits a localized timeout event. */
+    private long streamTimeoutMs = 120_000L;
 }

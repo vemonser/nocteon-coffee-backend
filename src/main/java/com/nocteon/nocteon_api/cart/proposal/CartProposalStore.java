@@ -28,6 +28,8 @@ public class CartProposalStore {
         }
         try {
             redisTemplate.opsForValue().set(key(proposal.proposalId()), write(proposal), TTL);
+            redisTemplate.opsForValue().set(
+                    latestKey(proposal.userId(), proposal.sessionId()), proposal.proposalId(), TTL);
         } catch (Exception e) {
             log.warn("Could not save cart proposal: {}", e.getMessage());
             throw new CartProposalUnavailableException();
@@ -39,10 +41,43 @@ public class CartProposalStore {
             return Optional.empty();
         }
         try {
-            return read(redisTemplate.opsForValue().getAndDelete(key(proposalId)));
+            Optional<PendingCartProposal> consumed =
+                    read(redisTemplate.opsForValue().getAndDelete(key(proposalId)));
+            consumed.ifPresent(this::clearLatestIfMatches);
+            return consumed;
+        } catch (CartProposalUnavailableException e) {
+            throw e;
         } catch (Exception e) {
             log.warn("Could not consume cart proposal: {}", e.getMessage());
             throw new CartProposalUnavailableException();
+        }
+    }
+
+    public Optional<String> findLatestProposalId(Long userId, String sessionId) {
+        if (!StringUtils.hasText(sessionId)) {
+            return Optional.empty();
+        }
+        try {
+            String proposalId = redisTemplate.opsForValue().get(latestKey(userId, sessionId));
+            return StringUtils.hasText(proposalId) ? Optional.of(proposalId.trim()) : Optional.empty();
+        } catch (Exception e) {
+            log.warn("Could not read latest cart proposal: {}", e.getMessage());
+            throw new CartProposalUnavailableException();
+        }
+    }
+
+    public void clearLatestIfMatches(PendingCartProposal proposal) {
+        if (proposal == null || !StringUtils.hasText(proposal.proposalId())) {
+            return;
+        }
+        try {
+            String latestKey = latestKey(proposal.userId(), proposal.sessionId());
+            String current = redisTemplate.opsForValue().get(latestKey);
+            if (proposal.proposalId().equals(current)) {
+                redisTemplate.delete(latestKey);
+            }
+        } catch (Exception e) {
+            log.warn("Could not clear latest cart proposal index: {}", e.getMessage());
         }
     }
 
@@ -72,6 +107,11 @@ public class CartProposalStore {
 
     private String key(String proposalId) {
         return KEY_PREFIX + proposalId.trim();
+    }
+
+    private String latestKey(Long userId, String sessionId) {
+        String owner = userId == null ? "guest:" : "user:" + userId + ":";
+        return KEY_PREFIX + "latest:" + owner + sessionId.trim();
     }
 
     private String write(PendingCartProposal proposal) {

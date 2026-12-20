@@ -32,6 +32,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.nocteon.nocteon_api.NocteonApiApplication;
+import com.nocteon.nocteon_api.ai.service.AiChatFunctions;
 import com.nocteon.nocteon_api.ai.service.AiTurnContext;
 import com.nocteon.nocteon_api.auth.entity.User;
 import com.nocteon.nocteon_api.auth.enums.Provider;
@@ -58,6 +59,7 @@ class AiCartConfirmationIntegrationTest {
     @Autowired private ProductVariantRepository variantRepository;
     @Autowired private CartProposalService cartProposalService;
     @Autowired private CartProposalStore cartProposalStore;
+    @Autowired private AiChatFunctions aiChatFunctions;
     @Autowired private StringRedisTemplate redisTemplate;
 
     private String suffix;
@@ -109,9 +111,23 @@ class AiCartConfirmationIntegrationTest {
                 .build());
     }
 
+    private String selectionForVariant() {
+        List<String> values = jdbcTemplate.queryForList("""
+                SELECT ov.slug
+                FROM variant_option_values vov
+                JOIN product_option_values ov ON ov.id = vov.option_value_id
+                WHERE vov.variant_id = ?
+                ORDER BY ov.sort_order
+                LIMIT 1
+                """, String.class, variant.getId());
+        return values.isEmpty() ? String.valueOf(variant.getId()) : values.get(0);
+    }
+
     private CartProposalResponse createProposal(String sessionId, UserPrincipal principal) {
         CartProposalResponse proposal = cartProposalService.propose(
-                variant.getId(), 1, new AiTurnContext(sessionId, UUID.randomUUID().toString(), principal, "en"));
+                variant.getId(), 1,
+                new AiTurnContext(sessionId, UUID.randomUUID().toString(), principal, "en"),
+                selectionForVariant());
         proposalIds.add(proposal.getProposalId());
         return proposal;
     }
@@ -258,6 +274,45 @@ class AiCartConfirmationIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(decisionJson(sessionId, proposalId)))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void typedConfirmationInLaterTurnResolvesLatestPendingProposal() {
+        UserPrincipal principal = UserPrincipal.create(customerA);
+        String sessionId = "typed-session-" + suffix;
+        CartProposalResponse proposal = cartProposalService.propose(
+                variant.getId(), 1,
+                new AiTurnContext(sessionId, "turn-1", principal, "en"),
+                selectionForVariant());
+        proposalIds.add(proposal.getProposalId());
+
+        AiChatFunctions turn = aiChatFunctions.newTurn(
+                new AiTurnContext(sessionId, "turn-2", principal, "en"));
+        String result = turn.confirmCartProposal(null);
+
+        assertThat(result.toLowerCase()).contains("confirmed");
+        assertThat(turn.confirmations()).hasSize(1);
+        assertThat(turn.confirmations().get(0).getChannel().name()).isEqualTo("SERVER_CART");
+        assertThat(cartQuantity(customerA)).isEqualTo(1);
+    }
+
+    @Test
+    void typedConfirmationInSameTurnIsRejectedWithoutCartMutation() {
+        UserPrincipal principal = UserPrincipal.create(customerA);
+        String sessionId = "same-turn-session-" + suffix;
+        CartProposalResponse proposal = cartProposalService.propose(
+                variant.getId(), 1,
+                new AiTurnContext(sessionId, "turn-same", principal, "en"),
+                selectionForVariant());
+        proposalIds.add(proposal.getProposalId());
+
+        AiChatFunctions turn = aiChatFunctions.newTurn(
+                new AiTurnContext(sessionId, "turn-same", principal, "en"));
+        String result = turn.confirmCartProposal(null);
+
+        assertThat(result.toLowerCase()).contains("no longer available");
+        assertThat(turn.confirmations()).isEmpty();
+        assertThat(cartQuantity(customerA)).isZero();
     }
 
     @Test

@@ -11,7 +11,7 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B clean verify` — 1446 tests, 0 failures, 0 errors (2026-12-20).
+- `./mvnw -B clean verify` — 1481 tests, 0 failures, 0 errors (2026-12-20).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -181,14 +181,25 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
     JSON `POST /api/ai/chat`; `GET /history`, `DELETE /session`,
     `POST /cart/confirm` and `POST /cart/cancel` stay behind `AI_ENABLED` /
     `AI_CHATBOT_ENABLED`. Chat has a dedicated 30-requests/5-minutes bucket.
+  - Session safety: Redis history keys are owner-scoped (`user:<id>` / `guest`)
+    and `history`/`session` use the JWT principal; guest chat only accepts a
+    server-generated UUID handle. Redis outages keep chat streaming (rate
+    limiter fails open; chat auth degrades to guest) while proposal
+    create/confirm/cancel fail closed with a localized 503; Redis proposal
+    calls sit outside DB transactions. Stream timeout is configurable via
+    `AI_CHAT_STREAM_TIMEOUT_MS` (default 120000) and emits localized `error` +
+    `done`; provider failures emit any accumulated products/cart side-effect
+    events before the terminal error.
   - Tools: existing catalog search/details/guides plus
     `find_products_for_brewing_method` (0–100 scores mapped to labels;
     numeric scores never reach the model), `get_store_policy` (published only),
     owner-scoped `get_my_orders` / `get_order_status` from the JWT (guests are
     told to log in), and `propose_add_to_cart` / `confirm_cart_proposal`
-    (Redis pending proposal, 10-minute TTL, single-use atomic consume; guest
-    gets `GUEST_LOCAL` action, authenticated gets `SERVER_CART`; concurrent
-    confirms add once; failed/expired/mismatched proposals are opaque 404).
+    (Redis pending proposal + owner-scoped latest-pending index for typed
+    confirmation in a later turn, 10-minute TTL, single-use atomic consume;
+    multi-variant products require the visitor's matching choice; guest gets
+    `GUEST_LOCAL` action, authenticated gets `SERVER_CART`; concurrent confirms
+    add once; failed/expired/mismatched proposals are opaque 404).
   - Store policy dashboard API `/api/dashboard/policies` (list/get/create/
     update/soft-delete/restore/permanent) gated by ADMIN `policy:*`
     permissions, bilingual ar/en validation, HTML rejected, version increment,

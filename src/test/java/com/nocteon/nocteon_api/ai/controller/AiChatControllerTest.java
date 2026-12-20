@@ -3,6 +3,7 @@ package com.nocteon.nocteon_api.ai.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -19,6 +20,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.context.MessageSource;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -55,6 +58,7 @@ class AiChatControllerTest {
     @Mock private AiProperties properties;
     @Mock private RateLimiterService rateLimiterService;
     @Mock private ClientIpResolver clientIpResolver;
+    @Mock private MessageSource messageSource;
     @Mock private HttpServletRequest httpRequest;
 
     @InjectMocks private AiChatController controller;
@@ -129,6 +133,21 @@ class AiChatControllerTest {
     }
 
     @Test
+    void streamRateLimitOutageFailsOpenAndStillCallsService() {
+        chatbotOn();
+        when(clientIpResolver.resolve(httpRequest)).thenReturn("1.2.3.4");
+        when(rateLimiterService.tryConsumeChat("ip:1.2.3.4"))
+                .thenThrow(new RedisConnectionFailureException("redis down"));
+        when(aiChatService.stream("hello", "s1", "en", null))
+                .thenReturn(new AiChatStream("s1", Flux.<AiChatStreamEvent>empty()));
+
+        SseEmitter emitter = controller.stream(chatRequest(), null, httpRequest);
+
+        assertThat(emitter).isNotNull();
+        verify(aiChatService).stream("hello", "s1", "en", null);
+    }
+
+    @Test
     void streamDelegatesAndReturnsSseEmitterWhenAllowed() {
         chatbotOn();
         when(clientIpResolver.resolve(httpRequest)).thenReturn("1.2.3.4");
@@ -149,19 +168,19 @@ class AiChatControllerTest {
     void historyIsUnavailableWhileTheChatbotIsOff() {
         chatbotOff();
 
-        assertThatThrownBy(() -> controller.history("s1"))
+        assertThatThrownBy(() -> controller.history("s1", null))
                 .isInstanceOf(AiUnavailableException.class);
     }
 
     @Test
     void historyDoesNotReadTheStoreWhileTheChatbotIsOff() {
         chatbotOff();
-        lenient().when(sessionStore.history("s1")).thenReturn(List.of(new UserMessage("hi")));
+        lenient().when(sessionStore.history(null, "s1")).thenReturn(List.of(new UserMessage("hi")));
 
-        assertThatThrownBy(() -> controller.history("s1"))
+        assertThatThrownBy(() -> controller.history("s1", null))
                 .isInstanceOf(AiUnavailableException.class);
 
-        verify(sessionStore, never()).history(any());
+        verify(sessionStore, never()).history(any(), anyString());
     }
 
     @Test
@@ -169,7 +188,7 @@ class AiChatControllerTest {
         lenient().when(properties.isEnabled()).thenReturn(false);
         lenient().when(properties.isChatbotEnabled()).thenReturn(true);
 
-        assertThatThrownBy(() -> controller.history("s1"))
+        assertThatThrownBy(() -> controller.history("s1", null))
                 .isInstanceOf(AiUnavailableException.class);
     }
 
@@ -178,9 +197,9 @@ class AiChatControllerTest {
         chatbotOn();
         Message user = new UserMessage("what do you recommend");
         Message assistant = new AssistantMessage("try the yirgacheffe");
-        when(sessionStore.history("s1")).thenReturn(List.of(user, assistant));
+        when(sessionStore.history(null, "s1")).thenReturn(List.of(user, assistant));
 
-        ResponseEntity<ApiResponse<List<ChatMessageResponse>>> response = controller.history("s1");
+        ResponseEntity<ApiResponse<List<ChatMessageResponse>>> response = controller.history("s1", null);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody().getData())
@@ -191,9 +210,9 @@ class AiChatControllerTest {
     @Test
     void historyIsEmptyWhenTheSessionHasExpired() {
         chatbotOn();
-        when(sessionStore.history("gone")).thenReturn(List.of());
+        when(sessionStore.history(null, "gone")).thenReturn(List.of());
 
-        ResponseEntity<ApiResponse<List<ChatMessageResponse>>> response = controller.history("gone");
+        ResponseEntity<ApiResponse<List<ChatMessageResponse>>> response = controller.history("gone", null);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody().getData()).isEmpty();
@@ -205,7 +224,7 @@ class AiChatControllerTest {
     void clearIsUnavailableWhileTheChatbotIsOff() {
         chatbotOff();
 
-        assertThatThrownBy(() -> controller.clear("s1"))
+        assertThatThrownBy(() -> controller.clear("s1", null))
                 .isInstanceOf(AiUnavailableException.class);
     }
 
@@ -213,10 +232,10 @@ class AiChatControllerTest {
     void clearDoesNotTouchTheStoreWhileTheChatbotIsOff() {
         chatbotOff();
 
-        assertThatThrownBy(() -> controller.clear("s1"))
+        assertThatThrownBy(() -> controller.clear("s1", null))
                 .isInstanceOf(AiUnavailableException.class);
 
-        verify(sessionStore, never()).clear(any());
+        verify(sessionStore, never()).clear(any(), anyString());
     }
 
     @Test
@@ -224,7 +243,7 @@ class AiChatControllerTest {
         lenient().when(properties.isEnabled()).thenReturn(false);
         lenient().when(properties.isChatbotEnabled()).thenReturn(true);
 
-        assertThatThrownBy(() -> controller.clear("s1"))
+        assertThatThrownBy(() -> controller.clear("s1", null))
                 .isInstanceOf(AiUnavailableException.class);
     }
 
@@ -232,10 +251,10 @@ class AiChatControllerTest {
     void clearForgetsTheSessionWhenTheChatbotIsOn() {
         chatbotOn();
 
-        ResponseEntity<ApiResponse<Void>> response = controller.clear("s1");
+        ResponseEntity<ApiResponse<Void>> response = controller.clear("s1", null);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        verify(sessionStore).clear("s1");
+        verify(sessionStore).clear(null, "s1");
     }
 
     // --- POST /api/ai/chat/cart/confirm and /cart/cancel ------------------------------------
@@ -292,8 +311,8 @@ class AiChatControllerTest {
 
         assertThatThrownBy(() -> controller.stream(chatRequest(), null, httpRequest))
                 .isInstanceOf(AiUnavailableException.class);
-        assertThatThrownBy(() -> controller.history("s1")).isInstanceOf(AiUnavailableException.class);
-        assertThatThrownBy(() -> controller.clear("s1")).isInstanceOf(AiUnavailableException.class);
+        assertThatThrownBy(() -> controller.history("s1", null)).isInstanceOf(AiUnavailableException.class);
+        assertThatThrownBy(() -> controller.clear("s1", null)).isInstanceOf(AiUnavailableException.class);
         assertThatThrownBy(() -> controller.confirmCart(decisionRequest(), null))
                 .isInstanceOf(AiUnavailableException.class);
         assertThatThrownBy(() -> controller.cancelCart(decisionRequest(), null))

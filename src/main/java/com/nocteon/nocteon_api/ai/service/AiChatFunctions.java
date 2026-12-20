@@ -14,6 +14,7 @@ import com.nocteon.nocteon_api.cart.proposal.CartProposalNotFoundException;
 import com.nocteon.nocteon_api.cart.proposal.CartProposalResponse;
 import com.nocteon.nocteon_api.cart.proposal.CartProposalService;
 import com.nocteon.nocteon_api.cart.proposal.CartProposalUnavailableException;
+import com.nocteon.nocteon_api.cart.proposal.VariantChoiceRequiredException;
 import com.nocteon.nocteon_api.common.exception.notFound.ProductVariantNotFoundException;
 import com.nocteon.nocteon_api.common.exception.product.InsufficientStockException;
 import com.nocteon.nocteon_api.order.service.CustomerOrderLookup;
@@ -362,28 +363,37 @@ public class AiChatFunctions {
                     Propose adding one exact product variant and quantity to the cart. This does \
                     NOT add anything: it creates a pending proposal that the visitor must confirm \
                     explicitly. If the product has multiple variants and the visitor has not chosen \
-                    one, ask which variant they want first using get_product_details. After this \
-                    tool succeeds, ask the visitor to confirm and never claim the item is already \
-                    in the cart.""")
+                    one, ask which variant they want first using get_product_details. When the \
+                    product has multiple active variants you must pass the visitor's stated choice \
+                    as visitorSelection (e.g. '250g' or the exact option label); omit it for a \
+                    single-variant product. After this tool succeeds, ask the visitor to confirm \
+                    and never claim the item is already in the cart.""")
     public String proposeAddToCart(
             @ToolParam(description = "The exact variantId from get_product_details")
             Long variantId,
             @ToolParam(description = "How many units to add, at least 1")
-            Integer quantity) {
+            Integer quantity,
+            @ToolParam(description = "The visitor's exact weight/grind choice for a multi-variant "
+                    + "product, e.g. '250g'; omit when the product has one active variant",
+                    required = false)
+            String visitorSelection) {
         if (variantId == null || quantity == null || quantity < 1) {
             return "A valid variant and a quantity of at least one are required. Ask the visitor "
                     + "which variant and how many they want.";
         }
         try {
-            CartProposalResponse proposal = cartProposalService.propose(variantId, quantity, context);
+            CartProposalResponse proposal = cartProposalService.propose(
+                    variantId, quantity, context, visitorSelection);
             proposals.add(proposal);
-            return PROPOSE_NEEDS_CONFIRMATION;
+            return PROPOSE_NEEDS_CONFIRMATION + " Proposal id: " + proposal.getProposalId() + ".";
+        } catch (VariantChoiceRequiredException e) {
+            return e.getMessage();
         } catch (ProductVariantNotFoundException e) {
             return "That variant is not available. Tell the visitor it is unavailable and do not "
                     + "suggest another variant unless it comes from get_product_details.";
         } catch (InsufficientStockException e) {
-            return "There is not enough stock for that quantity. Tell the visitor how many units are "
-                    + "available and ask for a smaller quantity.";
+            return "There is not enough stock for that quantity. Tell the visitor only "
+                    + e.getAvailableQuantity() + " unit(s) are available and ask for a smaller quantity.";
         } catch (CartProposalUnavailableException e) {
             return CART_UNAVAILABLE;
         } catch (Exception e) {
@@ -394,21 +404,26 @@ public class AiChatFunctions {
 
     @Tool(name = "confirm_cart_proposal",
             description = """
-                    Confirm a pending cart proposal after the visitor explicitly confirmed it in \
-                    a later turn (for example by saying yes). Never call this in the same turn that \
-                    created the proposal and never call it without the visitor's explicit \
-                    confirmation. Logged-in visitors get the item added to their server cart; \
+                    Confirm the visitor's pending cart proposal after they explicitly confirmed it \
+                    in a later turn (for example by saying yes). Never call this in the same turn \
+                    that created the proposal and never call it without the visitor's explicit \
+                    confirmation. Omit proposalId to confirm the latest pending proposal for this \
+                    conversation; only pass an id when the visitor is confirming a specific \
+                    earlier proposal. Logged-in visitors get the item added to their server cart; \
                     guests get a local-cart action for the storefront.""")
     public String confirmCartProposal(
-            @ToolParam(description = "The proposalId returned by propose_add_to_cart")
+            @ToolParam(description = "Optional proposalId; omit to confirm the latest pending proposal",
+                    required = false)
             String proposalId) {
-        if (!StringUtils.hasText(proposalId)) {
-            return "No cart proposal was provided. Ask the visitor to choose an item to add and do "
-                    + "not claim anything was added.";
-        }
         try {
-            CartConfirmationResponse confirmation = cartProposalService.confirm(
-                    proposalId, context.sessionId(), context.principal(), context.turnId());
+            CartConfirmationResponse confirmation;
+            if (!StringUtils.hasText(proposalId)) {
+                confirmation = cartProposalService.confirmLatest(
+                        context.sessionId(), context.principal(), context.turnId());
+            } else {
+                confirmation = cartProposalService.confirm(
+                        proposalId.trim(), context.sessionId(), context.principal(), context.turnId());
+            }
             confirmations.add(confirmation);
             if (confirmation.getChannel() == CartConfirmationChannel.GUEST_LOCAL) {
                 return "Cart item confirmed. The local cart action is ready for the storefront to "
@@ -417,6 +432,13 @@ public class AiChatFunctions {
             return "Cart item confirmed and added to the visitor's server cart.";
         } catch (CartProposalNotFoundException e) {
             return PROPOSAL_NOT_CONFIRMABLE;
+        } catch (InsufficientStockException e) {
+            return "There is not enough stock for that confirmation. The current available quantity "
+                    + "is " + e.getAvailableQuantity() + ". Tell the visitor the available amount "
+                    + "and ask what they want to do; do not claim it was added.";
+        } catch (ProductVariantNotFoundException e) {
+            return "That variant is no longer available. Tell the visitor it is unavailable and do "
+                    + "not suggest another variant unless it comes from get_product_details.";
         } catch (CartProposalUnavailableException e) {
             return CART_UNAVAILABLE;
         } catch (Exception e) {

@@ -16,7 +16,11 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
 @RequiredArgsConstructor
+@Slf4j
 public class RateLimitFilter extends OncePerRequestFilter {
 
     private final RateLimiterService rateLimiterService;
@@ -39,7 +43,17 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (!isExcluded) {
             String identifier = extractIdentifier(request);
 
-            if (!rateLimiterService.tryConsumeGeneral(identifier)) {
+            boolean allowed;
+            try {
+                allowed = rateLimiterService.tryConsumeGeneral(identifier);
+            } catch (RuntimeException e) {
+                // Redis-backed buckets are a cost guard, not an availability gate. A limiter
+                // outage degrades to fail-open instead of turning the site into 500s.
+                log.warn("Rate limiter unavailable, allowing request through: {}", e.getMessage());
+                allowed = true;
+            }
+
+            if (!allowed) {
                 response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
                 response.setContentType("application/json");
                 response.getWriter().write(

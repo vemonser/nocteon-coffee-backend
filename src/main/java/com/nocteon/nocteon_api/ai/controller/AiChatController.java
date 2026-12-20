@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.util.List;
 
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -64,6 +66,7 @@ public class AiChatController {
     private final AiProperties properties;
     private final RateLimiterService rateLimiterService;
     private final ClientIpResolver clientIpResolver;
+    private final MessageSource messageSource;
 
     /**
      * One streamed turn.
@@ -82,13 +85,25 @@ public class AiChatController {
         String identifier = principal != null
                 ? "user:" + principal.getUserId()
                 : "ip:" + clientIpResolver.resolve(httpRequest);
-        if (!rateLimiterService.tryConsumeChat(identifier)) {
+        boolean allowed;
+        try {
+            allowed = rateLimiterService.tryConsumeChat(identifier);
+        } catch (RuntimeException e) {
+            // Redis outage: keep the assistant streaming without history; the dedicated chat
+            // limiter fails open rather than blocking the whole feature.
+            log.warn("Chat rate limiter unavailable, allowing request through: {}", e.getMessage());
+            allowed = true;
+        }
+        if (!allowed) {
             throw new RateLimitExceededException();
         }
 
         AiChatStream stream = aiChatService.stream(
                 request.getMessage(), request.getSessionId(), request.getLocale(), principal);
-        SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);
+        long timeoutMs = properties.getStreamTimeoutMs() > 0
+                ? properties.getStreamTimeoutMs()
+                : STREAM_TIMEOUT_MS;
+        SseEmitter emitter = new SseEmitter(timeoutMs);
         Disposable subscription = stream.events().subscribe(
                 event -> {
                     try {
@@ -97,18 +112,41 @@ public class AiChatController {
                         emitter.completeWithError(e);
                     }
                 },
-                error -> {
-                    log.warn("Chat stream terminated unexpectedly: {}", error.getMessage());
-                    emitter.complete();
-                },
+                error -> handleStreamError(emitter, stream.sessionId(), error),
                 emitter::complete);
         emitter.onCompletion(subscription::dispose);
-        emitter.onTimeout(() -> {
-            subscription.dispose();
-            emitter.complete();
-        });
+        emitter.onTimeout(() -> handleTimeout(emitter, subscription, stream.sessionId()));
         emitter.onError(error -> subscription.dispose());
         return emitter;
+    }
+
+    void handleStreamError(SseEmitter emitter, String sessionId, Throwable error) {
+        log.warn("Chat stream terminated unexpectedly: {}", error.getMessage());
+        sendTerminalFailure(emitter, "AI_UNAVAILABLE", "ai.chat.unavailable",
+                "Our coffee guide is taking a short break. Browse the collection in the meantime.",
+                sessionId);
+        emitter.complete();
+    }
+
+    void handleTimeout(SseEmitter emitter, Disposable subscription, String sessionId) {
+        subscription.dispose();
+        sendTerminalFailure(emitter, "AI_TIMEOUT", "ai.chat.timeout",
+                "The coffee guide took too long to answer. Please try again.", sessionId);
+        emitter.complete();
+    }
+
+    private void sendTerminalFailure(SseEmitter emitter, String code, String messageKey,
+            String fallback, String sessionId) {
+        try {
+            String message = messageSource.getMessage(
+                    messageKey, null, fallback, LocaleContextHolder.getLocale());
+            emitter.send(SseEmitter.event().name("error")
+                    .data(new AiChatStreamEvent.StreamError(code, message), MediaType.APPLICATION_JSON));
+            emitter.send(SseEmitter.event().name("done")
+                    .data(new AiChatStreamEvent.Done(sessionId, "error"), MediaType.APPLICATION_JSON));
+        } catch (Exception e) {
+            log.warn("Could not send terminal chat stream error: {}", e.getMessage());
+        }
     }
 
     private static void send(SseEmitter emitter, AiChatStreamEvent event) throws IOException {
@@ -143,10 +181,11 @@ public class AiChatController {
      */
     @GetMapping("/history")
     public ResponseEntity<ApiResponse<List<ChatMessageResponse>>> history(
-            @RequestParam String sessionId) {
+            @RequestParam String sessionId,
+            @AuthenticationPrincipal UserPrincipal principal) {
         requireChatbotEnabled();
 
-        List<ChatMessageResponse> messages = sessionStore.history(sessionId).stream()
+        List<ChatMessageResponse> messages = sessionStore.history(ownerId(principal), sessionId).stream()
                 .map(AiChatController::toResponse)
                 .toList();
 
@@ -185,12 +224,18 @@ public class AiChatController {
      * Forgets a conversation.
      */
     @DeleteMapping("/session")
-    public ResponseEntity<ApiResponse<Void>> clear(@RequestParam String sessionId) {
+    public ResponseEntity<ApiResponse<Void>> clear(
+            @RequestParam String sessionId,
+            @AuthenticationPrincipal UserPrincipal principal) {
         requireChatbotEnabled();
 
-        sessionStore.clear(sessionId);
+        sessionStore.clear(ownerId(principal), sessionId);
 
         return ResponseEntity.ok(ApiResponse.success(null, "Session cleared"));
+    }
+
+    private static Long ownerId(UserPrincipal principal) {
+        return principal == null ? null : principal.getUserId();
     }
 
     private void requireChatbotEnabled() {

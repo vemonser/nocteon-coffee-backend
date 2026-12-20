@@ -36,6 +36,7 @@ import com.nocteon.nocteon_api.cart.proposal.CartProposalNotFoundException;
 import com.nocteon.nocteon_api.cart.proposal.CartProposalResponse;
 import com.nocteon.nocteon_api.cart.proposal.CartProposalService;
 import com.nocteon.nocteon_api.cart.proposal.CartProposalUnavailableException;
+import com.nocteon.nocteon_api.cart.proposal.VariantChoiceRequiredException;
 import com.nocteon.nocteon_api.common.exception.notFound.ProductVariantNotFoundException;
 import com.nocteon.nocteon_api.common.exception.product.InsufficientStockException;
 import com.nocteon.nocteon_api.order.service.CustomerOrderLookup;
@@ -745,49 +746,65 @@ class AiChatFunctionsTest {
 
     @Test
     void proposeRecordsProposalAndDoesNotClaimAdded() {
-        when(cartProposalService.propose(eq(10L), eq(2), any(AiTurnContext.class)))
+        when(cartProposalService.propose(eq(10L), eq(2), any(AiTurnContext.class), org.mockito.ArgumentMatchers.isNull()))
                 .thenReturn(proposalResponse());
 
-        String result = functions.proposeAddToCart(10L, 2);
+        String result = functions.proposeAddToCart(10L, 2, null);
 
-        assertThat(result.toLowerCase(Locale.ROOT)).contains("proposal").contains("confirm");
+        assertThat(result.toLowerCase(Locale.ROOT)).contains("proposal").contains("confirm").contains("p1");
         assertThat(functions.proposals())
                 .extracting(CartProposalResponse::getProposalId)
                 .containsExactly("p1");
         assertThat(functions.confirmations()).isEmpty();
-        verify(cartProposalService).propose(eq(10L), eq(2), any(AiTurnContext.class));
+        verify(cartProposalService).propose(eq(10L), eq(2), any(AiTurnContext.class),
+                org.mockito.ArgumentMatchers.isNull());
     }
 
     @Test
     void proposeRejectsInvalidQuantityWithoutCallingService() {
-        assertThat(functions.proposeAddToCart(10L, 0).toLowerCase(Locale.ROOT)).contains("quantity");
-        assertThat(functions.proposeAddToCart(null, 2).toLowerCase(Locale.ROOT)).contains("variant");
+        assertThat(functions.proposeAddToCart(10L, 0, null).toLowerCase(Locale.ROOT)).contains("quantity");
+        assertThat(functions.proposeAddToCart(null, 2, null).toLowerCase(Locale.ROOT)).contains("variant");
         assertThat(functions.proposals()).isEmpty();
         verifyNoInteractions(cartProposalService);
     }
 
     @Test
     void proposeReturnsInstructionOnStockVariantAndRedisErrors() {
-        when(cartProposalService.propose(eq(10L), eq(9), any(AiTurnContext.class)))
+        when(cartProposalService.propose(eq(10L), eq(9), any(AiTurnContext.class), org.mockito.ArgumentMatchers.isNull()))
                 .thenThrow(new InsufficientStockException(4));
-        assertThat(functions.proposeAddToCart(10L, 9).toLowerCase(Locale.ROOT))
+        assertThat(functions.proposeAddToCart(10L, 9, null).toLowerCase(Locale.ROOT))
                 .contains("stock").doesNotContain("in your cart");
 
-        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class)))
+        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class), org.mockito.ArgumentMatchers.isNull()))
                 .thenThrow(new ProductVariantNotFoundException());
-        assertThat(functions.proposeAddToCart(10L, 1).toLowerCase(Locale.ROOT))
+        assertThat(functions.proposeAddToCart(10L, 1, null).toLowerCase(Locale.ROOT))
                 .contains("variant");
 
-        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class)))
+        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class), org.mockito.ArgumentMatchers.isNull()))
                 .thenThrow(new CartProposalUnavailableException());
-        assertThat(functions.proposeAddToCart(10L, 1).toLowerCase(Locale.ROOT))
+        assertThat(functions.proposeAddToCart(10L, 1, null).toLowerCase(Locale.ROOT))
                 .contains("unavailable");
 
-        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class)))
+        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class), org.mockito.ArgumentMatchers.isNull()))
                 .thenThrow(new RuntimeException("boom"));
-        assertThat(functions.proposeAddToCart(10L, 1).toLowerCase(Locale.ROOT))
+        assertThat(functions.proposeAddToCart(10L, 1, null).toLowerCase(Locale.ROOT))
                 .contains("unavailable");
         assertThat(functions.proposals()).isEmpty();
+    }
+
+    @Test
+    void proposePassesVisitorSelectionAndReturnsVariantClarification() {
+        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class), eq("250g")))
+                .thenReturn(proposalResponse());
+        assertThat(functions.proposeAddToCart(10L, 1, "250g")).contains("pending cart proposal");
+        verify(cartProposalService).propose(eq(10L), eq(1), any(AiTurnContext.class), eq("250g"));
+
+        when(cartProposalService.propose(eq(10L), eq(1), any(AiTurnContext.class), org.mockito.ArgumentMatchers.isNull()))
+                .thenThrow(new VariantChoiceRequiredException(
+                        "This product has multiple variants. Ask the visitor: variantId=10, variantId=20."));
+        String result = functions.proposeAddToCart(10L, 1, null);
+        assertThat(result).contains("multiple variants").contains("variantId=10").contains("variantId=20");
+        assertThat(functions.proposals()).hasSize(1);
     }
 
     @Test
@@ -825,10 +842,39 @@ class AiChatFunctionsTest {
     }
 
     @Test
+    void confirmWithoutProposalIdResolvesLatestPendingProposal() {
+        CartConfirmationResponse guest = CartConfirmationResponse.builder()
+                .proposalId("p1").status("CONFIRMED").channel(CartConfirmationChannel.GUEST_LOCAL)
+                .action(actionResponse()).build();
+        when(cartProposalService.confirmLatest("s1", null, "turn-1")).thenReturn(guest);
+
+        String result = functions.confirmCartProposal(null);
+
+        assertThat(result.toLowerCase(Locale.ROOT)).contains("local").contains("confirmed");
+        assertThat(functions.confirmations()).containsExactly(guest);
+        verify(cartProposalService).confirmLatest("s1", null, "turn-1");
+    }
+
+    @Test
+    void confirmReportsStockChangeAndVariantUnavailable() {
+        when(cartProposalService.confirm("p1", "s1", null, "turn-1"))
+                .thenThrow(new InsufficientStockException(1));
+        String stock = functions.confirmCartProposal("p1");
+        assertThat(stock.toLowerCase(Locale.ROOT)).contains("stock").contains("1");
+
+        when(cartProposalService.confirm("p2", "s1", null, "turn-1"))
+                .thenThrow(new ProductVariantNotFoundException());
+        String variant = functions.confirmCartProposal("p2");
+        assertThat(variant.toLowerCase(Locale.ROOT)).contains("variant").contains("no longer available");
+        assertThat(functions.confirmations()).isEmpty();
+    }
+
+    @Test
     void confirmNeverThrows() {
+        when(cartProposalService.confirmLatest("s1", null, "turn-1"))
+                .thenThrow(new CartProposalNotFoundException());
         assertThat(functions.confirmCartProposal("  ").toLowerCase(Locale.ROOT))
-                .contains("proposal");
-        verifyNoInteractions(cartProposalService);
+                .contains("no longer available");
 
         when(cartProposalService.confirm("boom", "s1", null, "turn-1"))
                 .thenThrow(new RuntimeException("boom"));

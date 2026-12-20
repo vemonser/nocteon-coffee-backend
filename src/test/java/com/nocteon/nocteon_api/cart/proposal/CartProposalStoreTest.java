@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 
+import org.mockito.Mockito;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -64,6 +65,46 @@ class CartProposalStoreTest {
                 .contains("\"proposalId\":\"p1\"")
                 .contains("\"sessionId\":\"s1\"")
                 .contains("\"variantId\":10");
+    }
+
+    @Test
+    void saveAlsoIndexesLatestProposalForGuestAndAuthenticatedOwners() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+
+        store.save(proposal());
+        verify(valueOperations).set("ai:cart:proposal:latest:guest:s1", "p1", Duration.ofMinutes(10));
+
+        PendingCartProposal authenticated = new PendingCartProposal("p2", "s1", 42L, "turn-1", 10L, 1,
+                "brazil-mogiana", "Brazil Mogiana", "Weight: 250g",
+                new BigDecimal("120.00"), new BigDecimal("120.00"), Instant.parse("2026-12-20T22:00:00Z"));
+        store.save(authenticated);
+        verify(valueOperations).set("ai:cart:proposal:latest:user:42:s1", "p2", Duration.ofMinutes(10));
+    }
+
+    @Test
+    void consumeClearsLatestIndexWhenItMatchesTheConsumedProposal() throws Exception {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.getAndDelete(KEY)).thenReturn(mapper.writeValueAsString(proposal()));
+        when(valueOperations.get("ai:cart:proposal:latest:guest:s1")).thenReturn("p1");
+
+        assertThat(store.consume("p1")).isPresent();
+
+        verify(redisTemplate).delete("ai:cart:proposal:latest:guest:s1");
+    }
+
+    @Test
+    void findLatestProposalIdReadsOwnerScopedIndexAndFailsClosedOnRedisErrors() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("ai:cart:proposal:latest:guest:s1")).thenReturn("p1");
+        assertThat(store.findLatestProposalId(null, "s1")).contains("p1");
+
+        when(valueOperations.get("ai:cart:proposal:latest:guest:missing")).thenReturn(null);
+        assertThat(store.findLatestProposalId(null, "missing")).isEmpty();
+
+        when(valueOperations.get("ai:cart:proposal:latest:user:42:s1"))
+                .thenThrow(new RedisConnectionFailureException("redis down"));
+        assertThatThrownBy(() -> store.findLatestProposalId(42L, "s1"))
+                .isInstanceOf(CartProposalUnavailableException.class);
     }
 
     @Test

@@ -17,9 +17,11 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class JwtAuthFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
@@ -45,7 +47,21 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
             return;
         }
-        if (tokenBlacklistService.isBlacklisted(token)) {
+        boolean blacklisted;
+        try {
+            blacklisted = tokenBlacklistService.isBlacklisted(token);
+        } catch (RuntimeException e) {
+            if (request.getRequestURI().startsWith("/api/ai/chat")) {
+                // Chat authentication is optional. If the revocation store is unreachable, degrade
+                // the request to guest instead of failing chat with a 500; guest chat cannot see
+                // orders or a server cart, so this does not expose account data.
+                log.warn("Token blacklist unavailable; treating chat request as guest: {}", e.getMessage());
+                filterChain.doFilter(request, response);
+                return;
+            }
+            throw e;
+        }
+        if (blacklisted) {
             filterChain.doFilter(request, response);
             return;
         }

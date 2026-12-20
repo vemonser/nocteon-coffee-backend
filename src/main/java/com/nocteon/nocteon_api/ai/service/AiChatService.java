@@ -111,9 +111,13 @@ public class AiChatService {
             - You can propose adding an item to a cart only through propose_add_to_cart, and only \
             after the visitor confirms explicitly (using the confirmation card or by saying yes in \
             a later turn) may confirm_cart_proposal add it. If a product has multiple variants and \
-            the visitor has not chosen one, ask which variant they want first. Never claim an item \
-            is in the cart before confirmation succeeds. For guests, confirm_cart_proposal returns \
-            a local cart action for the storefront; do not claim you changed a server cart.
+            the visitor has not chosen one, ask which variant they want first rather than choosing \
+            silently; pass the visitor's stated choice as visitorSelection when proposing. When a \
+            visitor confirms textually in a later turn, call confirm_cart_proposal without a \
+            proposal id so the server resolves the latest pending proposal for this conversation. \
+            Never claim an item is in the cart before confirmation succeeds. For guests, \
+            confirm_cart_proposal returns a local cart action for the storefront; do not claim you \
+            changed a server cart.
 
             SCOPE AND LANGUAGE
             - Stay within coffee, brewing (beans, gear, brewing methods and guides) and store \
@@ -146,9 +150,8 @@ public class AiChatService {
             throw new AiUnavailableException();
         }
 
-        String effectiveSessionId = StringUtils.hasText(sessionId)
-                ? sessionId.trim()
-                : UUID.randomUUID().toString();
+        Long ownerId = ownerId(principal);
+        String effectiveSessionId = resolveSessionId(ownerId, sessionId);
         Locale resolvedLocale = resolveLocale(locale);
 
         if (!StringUtils.hasText(message)) {
@@ -160,10 +163,10 @@ public class AiChatService {
                 effectiveSessionId, UUID.randomUUID().toString(), principal, resolvedLocale.getLanguage());
         AiChatFunctions turn = functions.newTurn(turnContext);
         return new AiChatStream(effectiveSessionId,
-                eventsFor(message, effectiveSessionId, turn, resolvedLocale));
+                eventsFor(message, ownerId, effectiveSessionId, turn, resolvedLocale));
     }
 
-    private Flux<AiChatStreamEvent> eventsFor(String message, String sessionId,
+    private Flux<AiChatStreamEvent> eventsFor(String message, Long ownerId, String sessionId,
             AiChatFunctions turn, Locale locale) {
         StringBuilder reply = new StringBuilder();
         AtomicBoolean failed = new AtomicBoolean(false);
@@ -171,13 +174,13 @@ public class AiChatService {
         Flux<String> raw;
         try {
             raw = client(turn).prompt()
-                    .messages(history(sessionId))
+                    .messages(history(ownerId, sessionId))
                     .user(message)
                     .stream()
                     .content();
         } catch (Exception e) {
             log.warn("Coffee assistant unavailable before streaming: {}", e.getMessage());
-            return Flux.just(errorEvent(locale), new AiChatStreamEvent.Done(sessionId, "error"));
+            return Flux.fromIterable(errorTail(turn, sessionId, locale));
         }
 
         return raw.filter(StringUtils::hasText)
@@ -188,20 +191,18 @@ public class AiChatService {
                 .concatWith(Flux.defer(() -> {
                     if (!StringUtils.hasText(reply.toString())) {
                         failed.set(true);
-                        return Flux.just(errorEvent(locale),
-                                new AiChatStreamEvent.Done(sessionId, "error"));
+                        return Flux.fromIterable(errorTail(turn, sessionId, locale));
                     }
                     return Flux.fromIterable(tailEvents(turn, sessionId, locale));
                 }))
                 .onErrorResume(e -> {
                     log.warn("Coffee assistant stream unavailable: {}", e.getMessage());
                     failed.set(true);
-                    return Flux.just(errorEvent(locale),
-                            new AiChatStreamEvent.Done(sessionId, "error"));
+                    return Flux.fromIterable(errorTail(turn, sessionId, locale));
                 })
                 .doOnComplete(() -> {
                     if (!failed.get()) {
-                        rememberTurn(sessionId, message, reply.toString());
+                        rememberTurn(ownerId, sessionId, message, reply.toString());
                     }
                 });
     }
@@ -211,6 +212,24 @@ public class AiChatService {
      * cart proposals, cart confirmations, then done.
      */
     List<AiChatStreamEvent> tailEvents(AiChatFunctions turn, String sessionId, Locale locale) {
+        List<AiChatStreamEvent> events = new ArrayList<>(sideEffectEvents(turn, locale));
+        events.add(new AiChatStreamEvent.Done(sessionId, "stop"));
+        return List.copyOf(events);
+    }
+
+    /**
+     * Error terminator: any product rail or cart side effects produced before the failure are
+     * emitted before the localized error and error-done, so a created proposal or confirmed cart
+     * item is never hidden from the client.
+     */
+    List<AiChatStreamEvent> errorTail(AiChatFunctions turn, String sessionId, Locale locale) {
+        List<AiChatStreamEvent> events = new ArrayList<>(sideEffectEvents(turn, locale));
+        events.add(errorEvent(locale));
+        events.add(new AiChatStreamEvent.Done(sessionId, "error"));
+        return List.copyOf(events);
+    }
+
+    private List<AiChatStreamEvent> sideEffectEvents(AiChatFunctions turn, Locale locale) {
         List<AiChatStreamEvent> events = new ArrayList<>();
         List<ProductCardResponse> rail = cards(turn, locale);
         if (!rail.isEmpty()) {
@@ -222,20 +241,47 @@ public class AiChatService {
         for (CartConfirmationResponse confirmation : turn.confirmations()) {
             events.add(new AiChatStreamEvent.CartConfirmed(confirmation));
         }
-        events.add(new AiChatStreamEvent.Done(sessionId, "stop"));
-        return List.copyOf(events);
+        return events;
     }
 
     private AiChatStreamEvent.StreamError errorEvent(Locale locale) {
         return new AiChatStreamEvent.StreamError(ERROR_CODE, unavailableReply(locale));
     }
 
+    private static Long ownerId(UserPrincipal principal) {
+        return principal == null ? null : principal.getUserId();
+    }
+
+    /**
+     * Guests may only resume a server-generated UUID session handle; arbitrary caller-chosen
+     * handles are replaced with a fresh unguessable UUID. Authenticated sessions are owner-bound
+     * by the storage key and may keep their handle.
+     */
+    private static String resolveSessionId(Long ownerId, String sessionId) {
+        if (StringUtils.hasText(sessionId)) {
+            String trimmed = sessionId.trim();
+            if (ownerId != null || isUuid(trimmed)) {
+                return trimmed;
+            }
+        }
+        return UUID.randomUUID().toString();
+    }
+
+    private static boolean isUuid(String value) {
+        try {
+            UUID.fromString(value);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     /**
      * Records the turn, tolerating a store that will not take it.
      */
-    private void rememberTurn(String sessionId, String message, String reply) {
+    private void rememberTurn(Long ownerId, String sessionId, String message, String reply) {
         try {
-            sessionStore.append(sessionId, message, reply);
+            sessionStore.append(ownerId, sessionId, message, reply);
         } catch (Exception e) {
             log.warn("Chat turn not stored for session {}, continuing without it: {}",
                     redact(sessionId), e.getMessage());
@@ -262,9 +308,9 @@ public class AiChatService {
      * The earlier turns, or nothing. Swallows a store failure so a Redis outage costs memory
      * rather than the answer. The {@code SYSTEM} role is dropped rather than replayed.
      */
-    private List<Message> history(String sessionId) {
+    private List<Message> history(Long ownerId, String sessionId) {
         try {
-            return sessionStore.history(sessionId).stream()
+            return sessionStore.history(ownerId, sessionId).stream()
                     .filter(message -> message.getMessageType() != MessageType.SYSTEM)
                     .toList();
         } catch (Exception e) {

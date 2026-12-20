@@ -1,5 +1,16 @@
 package com.nocteon.nocteon_api.ai.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
 import java.time.Duration;
 import java.util.List;
 
@@ -15,31 +26,11 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 
 import tools.jackson.databind.json.JsonMapper;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
-/**
- * The store is a cache of conversation history, never a precondition for answering. The model
- * call is stateless, so a Redis outage costs the assistant its memory and nothing else; a
- * 500 on {@code POST /api/ai/chat} because history could not be read would be a strictly worse
- * outcome than forgetting what was said three turns ago.
- *
- * <p>Every test here therefore asserts that a Redis failure produces an <em>empty value</em>
- * rather than an exception, and {@link AiChatServiceTest} separately proves the service still
- * answers when the store misbehaves in a way the store does not catch.
- */
 @ExtendWith(MockitoExtension.class)
 class AiChatSessionStoreTest {
 
     private static final String SESSION_ID = "s1";
+    private static final long USER_ID = 7L;
     private static final Duration TTL = Duration.ofMinutes(30);
 
     @Mock private StringRedisTemplate redisTemplate;
@@ -59,37 +50,42 @@ class AiChatSessionStoreTest {
     // --- append ---------------------------------------------------------------------
 
     @Test
-    void appendStoresBothHalvesOfTheTurn() {
+    void appendStoresBothHalvesOfTheTurnUnderOwnerScopedKey() {
         givenListOps();
 
-        store.append(SESSION_ID, "recommend something", "Try Yirgacheffe");
+        store.append(USER_ID, SESSION_ID, "recommend something", "Try Yirgacheffe");
 
         ArgumentCaptor<List<String>> pushed = ArgumentCaptor.forClass(List.class);
-        verify(listOperations).rightPushAll(anyString(), pushed.capture());
+        verify(listOperations).rightPushAll(eq("ai:chat:user:7:s1"), pushed.capture());
 
         assertThat(pushed.getValue()).hasSize(2);
     }
 
-    /**
-     * The TTL is refreshed on every append, so an active conversation is never cut off mid-way
-     * while an abandoned one still expires.
-     */
+    @Test
+    void guestHistoryUsesGuestNamespace() {
+        givenListOps();
+
+        store.append(null, SESSION_ID, "hi", "hello");
+
+        verify(listOperations).rightPushAll(eq("ai:chat:guest:s1"), anyList());
+    }
+
     @Test
     void appendRefreshesTheThirtyMinuteExpiry() {
         givenListOps();
 
-        store.append(SESSION_ID, "hi", "hello");
+        store.append(USER_ID, SESSION_ID, "hi", "hello");
 
-        verify(redisTemplate).expire(anyString(), eq(TTL));
+        verify(redisTemplate).expire(eq("ai:chat:user:7:s1"), eq(TTL));
     }
 
     @Test
     void appendTrimsTheListSoAConversationCannotGrowWithoutBound() {
         givenListOps();
 
-        store.append(SESSION_ID, "hi", "hello");
+        store.append(USER_ID, SESSION_ID, "hi", "hello");
 
-        verify(listOperations).trim(anyString(), any(Long.class), any(Long.class));
+        verify(listOperations).trim(eq("ai:chat:user:7:s1"), any(Long.class), any(Long.class));
     }
 
     @Test
@@ -97,7 +93,8 @@ class AiChatSessionStoreTest {
         when(redisTemplate.opsForList())
                 .thenThrow(new RedisConnectionFailureException("connection refused"));
 
-        assertThatCode(() -> store.append(SESSION_ID, "hi", "hello")).doesNotThrowAnyException();
+        assertThatCode(() -> store.append(USER_ID, SESSION_ID, "hi", "hello"))
+                .doesNotThrowAnyException();
     }
 
     @Test
@@ -106,12 +103,13 @@ class AiChatSessionStoreTest {
         doThrow(new RedisConnectionFailureException("connection refused"))
                 .when(listOperations).rightPushAll(anyString(), anyList());
 
-        assertThatCode(() -> store.append(SESSION_ID, "hi", "hello")).doesNotThrowAnyException();
+        assertThatCode(() -> store.append(USER_ID, SESSION_ID, "hi", "hello"))
+                .doesNotThrowAnyException();
     }
 
     @Test
     void appendIgnoresABlankSessionId() {
-        store.append("  ", "hi", "hello");
+        store.append(USER_ID, "  ", "hi", "hello");
 
         verify(redisTemplate, never()).opsForList();
     }
@@ -119,16 +117,35 @@ class AiChatSessionStoreTest {
     // --- history ---------------------------------------------------------------------
 
     @Test
+    void historyReadsOnlyTheOwnersKey() {
+        givenListOps();
+        String ownEntry = "{\"role\":\"user\",\"content\":\"mine\"}";
+        when(listOperations.range(eq("ai:chat:user:7:s1"), any(Long.class), any(Long.class)))
+                .thenReturn(List.of(ownEntry));
+        when(listOperations.range(eq("ai:chat:user:8:s1"), any(Long.class), any(Long.class)))
+                .thenReturn(List.of());
+        when(listOperations.range(eq("ai:chat:guest:s1"), any(Long.class), any(Long.class)))
+                .thenReturn(List.of());
+
+        assertThat(store.history(USER_ID, SESSION_ID)).hasSize(1);
+        assertThat(store.history(8L, SESSION_ID)).isEmpty();
+        assertThat(store.history(null, SESSION_ID)).isEmpty();
+        verify(listOperations).range(eq("ai:chat:user:7:s1"), any(Long.class), any(Long.class));
+        verify(listOperations).range(eq("ai:chat:user:8:s1"), any(Long.class), any(Long.class));
+        verify(listOperations).range(eq("ai:chat:guest:s1"), any(Long.class), any(Long.class));
+    }
+
+    @Test
     void historyReturnsNothingWhenRedisIsDown() {
         when(redisTemplate.opsForList())
                 .thenThrow(new RedisConnectionFailureException("connection refused"));
 
-        assertThat(store.history(SESSION_ID)).isEmpty();
+        assertThat(store.history(USER_ID, SESSION_ID)).isEmpty();
     }
 
     @Test
     void historyReturnsNothingForABlankSessionId() {
-        assertThat(store.history("")).isEmpty();
+        assertThat(store.history(USER_ID, "")).isEmpty();
 
         verify(redisTemplate, never()).opsForList();
     }
@@ -139,7 +156,7 @@ class AiChatSessionStoreTest {
         when(listOperations.range(anyString(), any(Long.class), any(Long.class)))
                 .thenReturn(List.of("{\"role\":\"user\",\"content\":\"hi\"}", "{not json"));
 
-        assertThat(store.history(SESSION_ID)).hasSize(1);
+        assertThat(store.history(USER_ID, SESSION_ID)).hasSize(1);
     }
 
     @Test
@@ -151,16 +168,24 @@ class AiChatSessionStoreTest {
                         .mapToObj(i -> entry)
                         .toList());
 
-        assertThat(store.history(SESSION_ID)).hasSizeLessThanOrEqualTo(AiChatSessionStore.MAX_REPLAYED_MESSAGES);
+        assertThat(store.history(USER_ID, SESSION_ID))
+                .hasSizeLessThanOrEqualTo(AiChatSessionStore.MAX_REPLAYED_MESSAGES);
     }
 
     // --- clear -----------------------------------------------------------------------
 
     @Test
-    void clearDeletesTheSessionKey() {
-        store.clear(SESSION_ID);
+    void clearDeletesOnlyTheOwnersSessionKey() {
+        store.clear(USER_ID, SESSION_ID);
 
-        verify(redisTemplate).delete(anyString());
+        verify(redisTemplate).delete("ai:chat:user:7:s1");
+    }
+
+    @Test
+    void clearForGuestUsesGuestNamespace() {
+        store.clear(null, SESSION_ID);
+
+        verify(redisTemplate).delete("ai:chat:guest:s1");
     }
 
     @Test
@@ -168,12 +193,12 @@ class AiChatSessionStoreTest {
         when(redisTemplate.delete(anyString()))
                 .thenThrow(new RedisConnectionFailureException("connection refused"));
 
-        assertThatCode(() -> store.clear(SESSION_ID)).doesNotThrowAnyException();
+        assertThatCode(() -> store.clear(USER_ID, SESSION_ID)).doesNotThrowAnyException();
     }
 
     @Test
     void clearIgnoresABlankSessionId() {
-        store.clear(null);
+        store.clear(USER_ID, null);
 
         verify(redisTemplate, never()).delete(anyString());
     }

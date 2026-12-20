@@ -82,13 +82,13 @@ public class AiChatSessionStore {
      * <p>No-op when Redis is unreachable, and when the session id is blank — there is no
      * conversation to record without one, and inventing a key for it would leak.
      */
-    public void append(String sessionId, String userMessage, String assistantReply) {
+    public void append(Long userId, String sessionId, String userMessage, String assistantReply) {
         if (!StringUtils.hasText(sessionId)) {
             return;
         }
 
         try {
-            String key = key(sessionId);
+            String key = key(userId, sessionId);
 
             redisTemplate.opsForList().rightPushAll(key, List.of(
                     write(MessageType.USER.getValue(), userMessage),
@@ -105,19 +105,20 @@ public class AiChatSessionStore {
     }
 
     /**
-     * The conversation so far, oldest first.
+     * The conversation so far, oldest first, scoped to the caller's owner namespace.
      *
+     * @param userId    authenticated user id, or {@code null} for a guest session
      * @param sessionId the handle returned by the previous turn
      * @return up to {@link #MAX_REPLAYED_MESSAGES} messages; empty when there is no history, when
      *         Redis is unreachable, or when an entry cannot be parsed
      */
-    public List<Message> history(String sessionId) {
+    public List<Message> history(Long userId, String sessionId) {
         if (!StringUtils.hasText(sessionId)) {
             return List.of();
         }
 
         try {
-            List<String> stored = redisTemplate.opsForList().range(key(sessionId), 0, -1);
+            List<String> stored = redisTemplate.opsForList().range(key(userId, sessionId), 0, -1);
             if (stored == null || stored.isEmpty()) {
                 return List.of();
             }
@@ -139,26 +140,31 @@ public class AiChatSessionStore {
     }
 
     /**
-     * Forgets a conversation.
+     * Forgets a conversation for one owner.
      *
      * <p>No-op when Redis is unreachable — the entry expires on its own within {@link #TTL}, so a
      * failed delete is a delay rather than a leak.
      */
-    public void clear(String sessionId) {
+    public void clear(Long userId, String sessionId) {
         if (!StringUtils.hasText(sessionId)) {
             return;
         }
 
         try {
-            redisTemplate.delete(key(sessionId));
+            redisTemplate.delete(key(userId, sessionId));
         } catch (Exception e) {
             log.warn("Could not clear chat session {}, it will expire on its own: {}",
                     redact(sessionId), e.getMessage());
         }
     }
 
-    private String key(String sessionId) {
-        return KEY_PREFIX + sessionId.trim();
+    /**
+     * Session handles are scoped by owner: two users (or a user and a guest) using the same
+     * client-supplied handle can never read or delete each other's transcript.
+     */
+    private String key(Long userId, String sessionId) {
+        String owner = userId == null ? "guest:" : "user:" + userId + ":";
+        return KEY_PREFIX + owner + sessionId.trim();
     }
 
     /**
