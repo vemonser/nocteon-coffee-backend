@@ -328,6 +328,11 @@ application:
     integration-id: ${PAYMOB_INTEGRATION_ID:}
     iframe-id: ${PAYMOB_IFRAME_ID:}
     hmac-secret: ${PAYMOB_HMAC_SECRET:}
+    # Inquiry reconciliation job for stale PENDING payments (opt-in, uses SchedulerLock).
+    reconcile-enabled: ${PAYMOB_RECONCILE_ENABLED:false}
+    reconcile-grace-minutes: ${PAYMOB_RECONCILE_GRACE_MINUTES:10}
+    reconcile-batch-size: ${PAYMOB_RECONCILE_BATCH_SIZE:25}
+    reconcile-interval-ms: ${PAYMOB_RECONCILE_INTERVAL_MS:600000}
   cloudinary:
     cloud-name: ${CLOUDINARY_CLOUD_NAME:}
     api-key: ${CLOUDINARY_API_KEY:}

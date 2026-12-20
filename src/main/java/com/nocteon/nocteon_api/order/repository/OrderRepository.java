@@ -127,6 +127,27 @@ List<Order> searchOrders(@Param("query") String query, Pageable pageable);
         Optional<Order> findByIdForUpdate(@Param("id") Long id);
 
         /**
+         * Delivered COD orders in a period that are not in any settlement batch yet.
+         * Locks the rows so a concurrent batch creation cannot assign the same order;
+         * the unique order_id on cod_settlement_items is the database backstop.
+         */
+        @Lock(LockModeType.PESSIMISTIC_WRITE)
+        @Query("""
+                        SELECT o FROM Order o
+                        WHERE o.paymentMethod = :paymentMethod
+                          AND o.status = :status
+                          AND o.deliveredAt IS NOT NULL
+                          AND o.deliveredAt BETWEEN :from AND :to
+                          AND NOT EXISTS (SELECT 1 FROM CodSettlementItem i WHERE i.order = o)
+                        ORDER BY o.deliveredAt ASC, o.id ASC
+                        """)
+        List<Order> findDeliveredCodOrdersForSettlement(
+                        @Param("paymentMethod") PaymentMethod paymentMethod,
+                        @Param("status") OrderStatus status,
+                        @Param("from") Instant from,
+                        @Param("to") Instant to);
+
+        /**
          * Checkouts whose payment callback never arrived: still awaiting payment
          * and older than the cutoff. The expiry sweep cancels these and gives
          * their stock back to the shelf.

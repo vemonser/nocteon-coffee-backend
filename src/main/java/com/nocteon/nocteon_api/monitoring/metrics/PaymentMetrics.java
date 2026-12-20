@@ -3,6 +3,7 @@ package com.nocteon.nocteon_api.monitoring.metrics;
 import org.springframework.stereotype.Component;
 
 import com.nocteon.nocteon_api.payment.enums.PaymentMethod;
+import com.nocteon.nocteon_api.payment.enums.PaymentWebhookResult;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -24,6 +25,7 @@ public class PaymentMetrics {
     public static final String REFUNDS = "nocteon.payment.refunds";
     public static final String UNPAID_EXPIRED = "nocteon.payment.unpaid_expired";
     public static final String GATEWAY_ERRORS = "nocteon.payment.gateway_errors";
+    public static final String RECONCILIATION = "nocteon.payment.reconciliation";
 
     private final MeterRegistry meterRegistry;
 
@@ -31,7 +33,7 @@ public class PaymentMetrics {
         this.meterRegistry = meterRegistry;
     }
 
-    public void webhookOutcome(WebhookOutcome outcome) {
+    public void webhookOutcome(PaymentWebhookResult outcome) {
         meterRegistry.counter(WEBHOOKS, "outcome", outcome.tag()).increment();
     }
 
@@ -61,26 +63,7 @@ public class PaymentMetrics {
         meterRegistry.counter(GATEWAY_ERRORS, "operation", operation).increment();
     }
 
-    public enum WebhookOutcome {
-        SUCCESS("success"),
-        FAILURE("failed"),
-        DUPLICATE("duplicate"),
-        PENDING("pending"),
-        INVALID_HMAC("invalid_hmac"),
-        MISSING_PAYLOAD("missing_payload"),
-        MISSING_ORDER("missing_order"),
-        UNKNOWN_PAYMENT("unknown_payment"),
-        AMOUNT_MISMATCH("amount_mismatch"),
-        LATE_CAPTURE("late_capture");
-
-        private final String tag;
-
-        WebhookOutcome(String tag) {
-            this.tag = tag;
-        }
-
-        public String tag() {
-            return tag;
-        }
+    public void reconciliation(String result) {
+        meterRegistry.counter(RECONCILIATION, "result", result).increment();
     }
 }

@@ -172,6 +172,11 @@ public enum Permission {
     ROLE_READ("role:read"),
     ROLE_MANAGE("role:manage"),
 
+    // Finance reconciliation (COD courier batches + Paymob webhook replay/inquiry).
+    // Admin-only: this surface moves or audits money and must not be granted to
+    // a content moderator or customer role.
+    FINANCE_RECONCILE("finance:reconcile"),
+
     // AI
     // Rebuilding the vector index re-embeds the whole catalog, so it is not gated behind
     // product:update — only an admin pays that cost.

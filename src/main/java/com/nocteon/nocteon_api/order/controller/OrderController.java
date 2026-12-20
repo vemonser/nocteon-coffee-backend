@@ -45,7 +45,7 @@ import com.nocteon.nocteon_api.order.dto.response.OrderShipmentResponse;
 import com.nocteon.nocteon_api.order.dto.response.OrderStatsResponse;
 import com.nocteon.nocteon_api.order.dto.response.OrderStatusHistoryResponse;
 import com.nocteon.nocteon_api.order.entity.OrderRefund;
-import com.nocteon.nocteon_api.payment.dto.request.PaymobCallbackRequest;
+import com.nocteon.nocteon_api.payment.service.PaymentWebhookInboxService;
 import com.nocteon.nocteon_api.order.entity.OrderStatusHistory;
 import com.nocteon.nocteon_api.order.service.BulkOrderStatusService;
 import com.nocteon.nocteon_api.order.service.OrderConfirmationEmailService;
@@ -85,6 +85,7 @@ public class OrderController {
         private final OrderConfirmationEmailService orderConfirmationEmailService;
         private final RateLimiterService rateLimiterService;
         private final ClientIpResolver clientIpResolver;
+        private final PaymentWebhookInboxService paymentWebhookInboxService;
 
         @PostMapping("/orders")
         @PreAuthorize("hasAuthority('order:create')")
@@ -111,7 +112,7 @@ public class OrderController {
         @PostMapping("/orders/payment/webhook")
         public ResponseEntity<ApiResponse<Void>> paymentWebhook(
                         @RequestParam String hmac,
-                        @RequestBody PaymobCallbackRequest request,
+                        @RequestBody String rawBody,
                         HttpServletRequest servletRequest) {
 
                 String clientIp = extractClientIp(servletRequest);
@@ -121,7 +122,7 @@ public class OrderController {
                         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build();
                 }
 
-                orderService.handlePaymentWebhook(hmac, request);
+                paymentWebhookInboxService.receive(hmac, rawBody);
                 return ResponseEntity.ok().build();
         }
 

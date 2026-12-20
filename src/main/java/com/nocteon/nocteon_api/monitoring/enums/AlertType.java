@@ -15,5 +15,7 @@ public enum AlertType {
     /** A signed webhook's amount did not match the payment row. */
     WEBHOOK_AMOUNT_MISMATCH,
     /** Money arrived on a terminal or already-paid order: a refund is required. */
-    LATE_PAYMENT_CAPTURE
+    LATE_PAYMENT_CAPTURE,
+    /** The Paymob transaction-inquiry reconciliation call failed for a payment. */
+    PAYMENT_RECONCILIATION_ERROR
 }

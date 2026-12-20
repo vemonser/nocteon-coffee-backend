@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 
 import com.nocteon.nocteon_api.payment.enums.PaymentMethod;
+import com.nocteon.nocteon_api.payment.enums.PaymentWebhookResult;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
@@ -15,8 +16,8 @@ class PaymentMetricsTest {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         PaymentMetrics metrics = new PaymentMetrics(registry);
 
-        metrics.webhookOutcome(PaymentMetrics.WebhookOutcome.INVALID_HMAC);
-        metrics.webhookOutcome(PaymentMetrics.WebhookOutcome.SUCCESS);
+        metrics.webhookOutcome(PaymentWebhookResult.INVALID_HMAC);
+        metrics.webhookOutcome(PaymentWebhookResult.SUCCESS);
         metrics.checkout(PaymentMethod.ONLINE);
         metrics.retry(true);
         metrics.retry(false);
@@ -24,6 +25,7 @@ class PaymentMetricsTest {
         metrics.refund(true);
         metrics.unpaidOrdersExpired(3);
         metrics.gatewayError("refund");
+        metrics.reconciliation("paid");
 
         assertThat(registry.get(PaymentMetrics.WEBHOOKS).tag("outcome", "invalid_hmac").counter().count())
                 .isEqualTo(1.0);
@@ -40,6 +42,8 @@ class PaymentMetricsTest {
                 .isEqualTo(1.0);
         assertThat(registry.get(PaymentMetrics.UNPAID_EXPIRED).counter().count()).isEqualTo(3.0);
         assertThat(registry.get(PaymentMetrics.GATEWAY_ERRORS).tag("operation", "refund").counter().count())
+                .isEqualTo(1.0);
+        assertThat(registry.get(PaymentMetrics.RECONCILIATION).tag("result", "paid").counter().count())
                 .isEqualTo(1.0);
     }
 }

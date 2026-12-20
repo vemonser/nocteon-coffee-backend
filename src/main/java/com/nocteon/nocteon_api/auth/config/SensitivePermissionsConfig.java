@@ -14,7 +14,8 @@ public class SensitivePermissionsConfig {
             "settings:update",
             "audit:read",
             "ai:manage",
-            "role:manage"
+            "role:manage",
+            "finance:reconcile"
         );
     }
 }

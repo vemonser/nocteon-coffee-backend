@@ -155,6 +155,11 @@ services:
       # deploy rather than assuming the first run is clean.
       - key: MAIL_SCHEDULING_ENABLED
         value: "true"
+      # Paymob transaction-inquiry reconciliation for stale PENDING payments.
+      - key: PAYMOB_RECONCILE_ENABLED
+        value: "true"
+      - key: PAYMOB_RECONCILE_GRACE_MINUTES
+        value: "10"
 
       # Production loads schema + operational reference data only. The demo
       # catalog/orders/users/notifications live in classpath:db/seed and must

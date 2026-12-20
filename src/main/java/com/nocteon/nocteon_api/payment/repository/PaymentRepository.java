@@ -40,4 +40,18 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     List<Payment> findByOrderIdOrderByAttemptNumberAsc(Long orderId);
 
     int countByOrderId(Long orderId);
+
+    /** PENDING attempts old enough to ask Paymob about (reconciliation). */
+    @Query("""
+            SELECT p FROM Payment p
+            WHERE p.status = :status
+              AND p.providerOrderId IS NOT NULL
+              AND p.providerOrderId <> ''
+              AND p.createdAt < :cutoff
+            ORDER BY p.createdAt ASC, p.id ASC
+            """)
+    List<Payment> findStalePendingPaymentsForReconciliation(
+            @Param("status") PaymentStatus status,
+            @Param("cutoff") java.time.Instant cutoff,
+            org.springframework.data.domain.Pageable pageable);
 }

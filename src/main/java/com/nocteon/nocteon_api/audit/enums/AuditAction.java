@@ -39,6 +39,10 @@ public enum AuditAction {
     ORDER_REFUND,
     /** The order confirmation was sent again by hand (support pressed the button). */
     ORDER_CONFIRMATION_RESEND,
+    /** A COD courier settlement batch was created. */
+    COD_SETTLEMENT_CREATED,
+    /** A COD settlement discrepancy was accepted/resolved by finance. */
+    COD_SETTLEMENT_RESOLVED,
 
     // Promo codes
     PROMO_CODE_CREATE,
