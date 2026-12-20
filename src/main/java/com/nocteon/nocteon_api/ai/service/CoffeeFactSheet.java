@@ -101,7 +101,11 @@ public class CoffeeFactSheet {
      * @return the fact sheet, or one of the two report-nothing instructions
      */
     public String factsFor(String slug) {
-        return inTransaction(() -> lookupForFacts(slug));
+        return factsFor(slug, TranslatedNames.currentLanguage());
+    }
+
+    public String factsFor(String slug, String language) {
+        return inTransaction(() -> lookupForFacts(slug, language));
     }
 
     /**
@@ -109,7 +113,7 @@ public class CoffeeFactSheet {
      *
      * <p>Must be called with a persistence context open: {@code findBySlug} join-fetches nothing.
      */
-    private String lookupForFacts(String slug) {
+    private String lookupForFacts(String slug, String language) {
         Optional<Product> found = productRepository.findBySlug(slug);
         if (found.isEmpty()) {
             return UNKNOWN_PRODUCT;
@@ -117,12 +121,10 @@ public class CoffeeFactSheet {
         if (!found.get().isActive()) {
             return INACTIVE_PRODUCT;
         }
-        return describe(found.get());
+        return describe(found.get(), language);
     }
 
-    private String describe(Product product) {
-        String language = TranslatedNames.currentLanguage();
-
+    private String describe(Product product, String language) {
         StringBuilder facts = new StringBuilder(name(product, language))
                 .append(" (slug: ")
                 .append(product.getSlug())
@@ -168,7 +170,8 @@ public class CoffeeFactSheet {
                     if (!StringUtils.hasText(methodName)) {
                         methodName = link.getBrewingMethod().getSlug();
                     }
-                    return methodName + " - " + BrewingSuitability.fromScore(link.getScore()).label();
+                    return methodName + " - "
+                            + BrewingSuitability.fromScore(link.getScore()).label(language);
                 })
                 .distinct()
                 .collect(Collectors.joining(LIST_SEPARATOR));

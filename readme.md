@@ -401,7 +401,7 @@ of sequence costs you either a 503 or an empty index.
 | 1 | `AI_ENABLED=true` | Master switch. Nothing works without it — the other two are ANDed with it, so neither alone does anything. Boots and connects to Ollama. |
 | 2 | *(index the catalog)* | `/api/dashboard/ai/reindex` with an admin token. With search still off this is the only way to write to the store, which is deliberate: an admin must be able to repair an index the search flag turned off. Expect `stale: 0` from `/stats`. |
 | 3 | `AI_SEARCH_ENABLED=true` | Vector ranking on `GET /api/products?semantic=true`, and the vector path of `/products/{slug}/similar`. Useless before step 2 — the store is empty. |
-| 4 | `AI_CHATBOT_ENABLED=true` | `POST /api/ai/chat`. Last, because the assistant quotes slugs that come from step 3's ranking. |
+| 4 | `AI_CHATBOT_ENABLED=true` | `POST /api/ai/chat/stream` (SSE). Last, because the assistant quotes slugs that come from step 3's ranking. |
 
 Step 3 is also what makes the assistant *useful* rather than merely honest: without it
 `search_products` cannot return anything, so it reports that the catalog is unavailable and
@@ -417,7 +417,7 @@ AI_ENABLED=true AI_SEARCH_ENABLED=true AI_CHATBOT_ENABLED=true ./mvnw spring-boo
 |---|---|---|
 | `AI_ENABLED` | `false` | Master switch for everything below. |
 | `AI_SEARCH_ENABLED` | `false` | `GET /api/products?semantic=true`, vector path of `/products/{slug}/similar` |
-| `AI_CHATBOT_ENABLED` | `false` | `POST /api/ai/chat`, `GET /api/ai/chat/history`, `DELETE /api/ai/chat/session` |
+| `AI_CHATBOT_ENABLED` | `false` | `POST /api/ai/chat/stream` (SSE events `text.delta`, `products`, `cart.proposal`, `cart.confirmed`, `error`, `done`), `GET /api/ai/chat/history`, `DELETE /api/ai/chat/session`, `POST /api/ai/chat/cart/confirm`, `POST /api/ai/chat/cart/cancel` |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | The local chat fallback (when `GROQ_API_KEY` is blank), and embeddings only when `AI_EMBEDDING_PROVIDER=ollama`. |
 | `MAIL_SCHEDULING_ENABLED` | `false` | Unrelated to AI, but ships default-off for the same reason: enabling it starts sending real email. |
 
@@ -623,7 +623,7 @@ AI_ENABLED=false ./mvnw spring-boot:run
 |---|---|
 | Search | `semantic=true` is ignored; `GET /api/products` returns keyword results exactly as before the feature existed. |
 | Similar products | `GET /products/{slug}/similar` keeps returning 200, ranked by attribute overlap instead of vector similarity, with a localized reason on every entry. Verified live, both languages. |
-| Chatbot | `POST /api/ai/chat` returns **503** with a localized "AI features are temporarily unavailable", not a degraded or invented answer. The endpoint is public, so 503 is the honest signal for a client polling for availability. |
+| Chatbot | `POST /api/ai/chat/stream` returns **503** with a localized "AI features are temporarily unavailable", not a degraded or invented answer. The endpoint is public, so 503 is the honest signal for a client polling for availability. |
 | The vector store | Left in place. The `vector_store` table and its HNSW index cost one table and are harmless; dropping them would mean a migration to undo a rollback. |
 | Ollama | Can go down entirely. `pull-model-strategy: never` means the app never calls Ollama at startup, and every AI path degrades rather than failing a request. |
 

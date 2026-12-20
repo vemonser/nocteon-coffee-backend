@@ -29,6 +29,17 @@ class BrewingSuitabilityTest {
     }
 
     @Test
+    void arabicLabelsAreProvidedForEveryBand() {
+        assertThat(BrewingSuitability.EXCELLENT.label("ar")).isEqualTo("الأنسب / ممتازة جدًا");
+        assertThat(BrewingSuitability.VERY_GOOD.label("ar")).isEqualTo("مناسبة جدًا");
+        assertThat(BrewingSuitability.GOOD.label("ar")).isEqualTo("مناسبة");
+        assertThat(BrewingSuitability.LESS_SUITABLE.label("ar")).isEqualTo("أقل ملاءمة");
+        assertThat(BrewingSuitability.EXCELLENT.label("ar-EG")).isEqualTo("الأنسب / ممتازة جدًا");
+        assertThat(BrewingSuitability.EXCELLENT.label("en")).isEqualTo(BrewingSuitability.EXCELLENT.label());
+        assertThat(BrewingSuitability.EXCELLENT.label("fr")).isEqualTo(BrewingSuitability.EXCELLENT.label());
+    }
+
+    @Test
     void labelsNeverContainNumericScores() {
         for (BrewingSuitability suitability : BrewingSuitability.values()) {
             assertThat(suitability.label()).doesNotContainPattern("\\d");

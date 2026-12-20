@@ -127,6 +127,12 @@ public class AiChatFunctions {
             "That cart proposal is no longer available or cannot be confirmed. Ask the visitor to "
                     + "choose the item again; do not claim it was added.";
 
+    static final int MAX_TOOL_CALLS = 8;
+
+    static final String TOOL_LIMIT_REACHED =
+            "This turn has reached the maximum number of tool calls. Answer with the facts already "
+                    + "gathered and do not call more tools.";
+
     /**
      * Slugs returned by {@code search_products} while serving the turn this instance was minted
      * for.
@@ -137,6 +143,15 @@ public class AiChatFunctions {
     private final List<String> citedSlugs = new ArrayList<>();
     private final List<CartProposalResponse> proposals = new ArrayList<>();
     private final List<CartConfirmationResponse> confirmations = new ArrayList<>();
+    private int toolCalls;
+
+    private boolean beginToolCall() {
+        return ++toolCalls <= MAX_TOOL_CALLS;
+    }
+
+    private String turnLanguage() {
+        return context == null ? TranslatedNames.currentLanguage() : context.language();
+    }
 
     private final CatalogSearch catalogSearch;
     private final CoffeeFactSheet factSheet;
@@ -246,6 +261,9 @@ public class AiChatFunctions {
             String query,
             @ToolParam(description = "How many coffees to consider, 1 to 8")
             Integer limit) {
+        if (!beginToolCall()) {
+            return List.of(TOOL_LIMIT_REACHED);
+        }
 
         try {
             if (!StringUtils.hasText(query)) {
@@ -308,13 +326,16 @@ public class AiChatFunctions {
     public String getProductDetails(
             @ToolParam(description = "The product slug exactly as returned by search_products")
             String slug) {
+        if (!beginToolCall()) {
+            return TOOL_LIMIT_REACHED;
+        }
 
         try {
             if (!StringUtils.hasText(slug)) {
                 return CoffeeFactSheet.UNKNOWN_PRODUCT;
             }
 
-            return factSheet.factsFor(slug.trim());
+            return factSheet.factsFor(slug.trim(), turnLanguage());
         } catch (Exception e) {
             log.warn("Coffee facts unavailable for slug {}, reporting nothing: {}", slug, e.getMessage());
             return CoffeeFactSheet.UNKNOWN_PRODUCT;
@@ -344,13 +365,16 @@ public class AiChatFunctions {
             @ToolParam(description = "The brewing method slug, e.g. 'v60', 'french-press', "
                     + "'aeropress', 'chemex', 'espresso'")
             String method) {
+        if (!beginToolCall()) {
+            return TOOL_LIMIT_REACHED;
+        }
 
         try {
             if (!StringUtils.hasText(method)) {
                 return BrewingGuideLookup.UNKNOWN_BREWING_METHOD;
             }
 
-            return brewingGuides.guideFor(BrewingGuideLookup.normalise(method));
+            return brewingGuides.guideFor(BrewingGuideLookup.normalise(method), turnLanguage());
         } catch (Exception e) {
             log.warn("Brewing guide unavailable for method {}, reporting nothing: {}",
                     method, e.getMessage());
@@ -377,6 +401,9 @@ public class AiChatFunctions {
                     + "product, e.g. '250g'; omit when the product has one active variant",
                     required = false)
             String visitorSelection) {
+        if (!beginToolCall()) {
+            return TOOL_LIMIT_REACHED;
+        }
         if (variantId == null || quantity == null || quantity < 1) {
             return "A valid variant and a quantity of at least one are required. Ask the visitor "
                     + "which variant and how many they want.";
@@ -415,6 +442,9 @@ public class AiChatFunctions {
             @ToolParam(description = "Optional proposalId; omit to confirm the latest pending proposal",
                     required = false)
             String proposalId) {
+        if (!beginToolCall()) {
+            return TOOL_LIMIT_REACHED;
+        }
         try {
             CartConfirmationResponse confirmation;
             if (!StringUtils.hasText(proposalId)) {
@@ -455,6 +485,9 @@ public class AiChatFunctions {
     public String getMyOrders(
             @ToolParam(description = "How many recent orders to list, 1 to 5")
             Integer limit) {
+        if (!beginToolCall()) {
+            return TOOL_LIMIT_REACHED;
+        }
         if (context == null || context.principal() == null) {
             return CustomerOrderLookup.LOGIN_REQUIRED;
         }
@@ -475,6 +508,9 @@ public class AiChatFunctions {
     public String getOrderStatus(
             @ToolParam(description = "The order number, e.g. 'ORD-2026-000123'")
             String orderNumber) {
+        if (!beginToolCall()) {
+            return TOOL_LIMIT_REACHED;
+        }
         if (context == null || context.principal() == null) {
             return CustomerOrderLookup.LOGIN_REQUIRED;
         }
@@ -496,10 +532,12 @@ public class AiChatFunctions {
             @ToolParam(description = "The policy topic, e.g. 'returns', 'usage', 'shipping', "
                     + "or the visitor's wording such as 'سياسة الاسترجاع'")
             String topic) {
+        if (!beginToolCall()) {
+            return TOOL_LIMIT_REACHED;
+        }
 
         try {
-            String language = context == null ? TranslatedNames.currentLanguage() : context.language();
-            return storePolicyLookup.policyFor(topic, language);
+            return storePolicyLookup.policyFor(topic, turnLanguage());
         } catch (Exception e) {
             log.warn("Store policy lookup unavailable, reporting nothing: {}", e.getMessage());
             return POLICY_UNAVAILABLE;
@@ -520,9 +558,13 @@ public class AiChatFunctions {
             String method,
             @ToolParam(description = "How many coffees to consider, 1 to 8")
             Integer limit) {
+        if (!beginToolCall()) {
+            return TOOL_LIMIT_REACHED;
+        }
 
         try {
-            BrewingSuitabilityService.BrewingMatches matches = brewingSuitability.matchesFor(method, limit);
+            BrewingSuitabilityService.BrewingMatches matches =
+                    brewingSuitability.matchesFor(method, limit, turnLanguage());
             citedSlugs.addAll(matches.slugs());
             return matches.text();
         } catch (Exception e) {

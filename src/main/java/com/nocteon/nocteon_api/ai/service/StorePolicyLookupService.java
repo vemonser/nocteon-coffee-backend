@@ -48,7 +48,7 @@ public class StorePolicyLookupService {
     @Transactional(readOnly = true)
     public String policyFor(String topic, String language) {
         List<StorePolicy> published = storePolicyRepository.findAllPublished().stream()
-                .filter(StorePolicy::isPublished)
+                .filter(this::isServable)
                 .toList();
         if (published.isEmpty()) {
             return NO_PUBLISHED_POLICY;
@@ -75,6 +75,23 @@ public class StorePolicyLookupService {
             return available(published, language, "That policy has no readable translation.");
         }
         return "Store policy: " + translation.getTitle() + "\n" + translation.getContent();
+    }
+
+    private boolean isServable(StorePolicy policy) {
+        if (policy == null || !policy.isPublished() || policy.getTranslations() == null) {
+            return false;
+        }
+        boolean hasArabic = hasTranslation(policy, "ar");
+        boolean hasEnglish = hasTranslation(policy, "en");
+        return hasArabic && hasEnglish;
+    }
+
+    private boolean hasTranslation(StorePolicy policy, String language) {
+        return policy.getTranslations().stream()
+                .anyMatch(t -> t != null
+                        && language.equals(normalize(t.getLanguage()))
+                        && StringUtils.hasText(t.getTitle())
+                        && StringUtils.hasText(t.getContent()));
     }
 
     private StorePolicy findByAlias(String normalizedTopic, List<StorePolicy> published) {

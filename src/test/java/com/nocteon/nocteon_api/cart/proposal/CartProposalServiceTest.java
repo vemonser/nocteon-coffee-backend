@@ -192,7 +192,7 @@ class CartProposalServiceTest {
                 inTransaction.set(false);
             }
         }).when(transactions).execute(any());
-        when(proposalStore.consume("p1")).thenAnswer(invocation -> {
+        when(proposalStore.removeIf(eq("p1"), any())).thenAnswer(invocation -> {
             assertThat(inTransaction).isFalse();
             return Optional.of(proposal("s1", null, "turn-1", 1, Instant.now().plusSeconds(60), 10L));
         });
@@ -203,7 +203,7 @@ class CartProposalServiceTest {
 
         service.confirm("p1", "s1", null, null);
 
-        verify(proposalStore).consume("p1");
+        verify(proposalStore).removeIf(eq("p1"), any());
         verify(variantRepository).findById(10L);
     }
 
@@ -309,7 +309,7 @@ class CartProposalServiceTest {
 
     @Test
     void guestConfirmReturnsGuestLocalActionWithoutCallingCartService() {
-        when(proposalStore.consume("p1")).thenReturn(Optional.of(
+        when(proposalStore.removeIf(eq("p1"), any())).thenReturn(Optional.of(
                 proposal("s1", null, "turn-1", 2, Instant.now().plusSeconds(60), 10L)));
         when(variantRepository.findById(10L)).thenReturn(Optional.of(variantWithOptions()));
 
@@ -323,14 +323,58 @@ class CartProposalServiceTest {
         assertThat(response.getAction().getUnitPrice()).isEqualByComparingTo("120.00");
         assertThat(response.getCartItemCount()).isNull();
         assertThat(response.getCartTotal()).isNull();
-        verify(proposalStore).consume("p1");
+        verify(proposalStore).removeIf(eq("p1"), any());
         verifyNoInteractions(cartService);
+    }
+
+    @Test
+    void confirmUsesRemoveIfWithOwnershipExpiryAndTurnPredicate() {
+        when(proposalStore.removeIf(eq("p1"), any())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.confirm("p1", "s1", principal(42L), "turn-2"))
+                .isInstanceOf(CartProposalNotFoundException.class);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.function.Predicate<PendingCartProposal>> captor =
+                ArgumentCaptor.forClass(java.util.function.Predicate.class);
+        verify(proposalStore).removeIf(eq("p1"), captor.capture());
+        PendingCartProposal valid = proposal("s1", 42L, "turn-1", 1,
+                Instant.now().plusSeconds(60), 10L);
+        assertThat(captor.getValue().test(valid)).isTrue();
+        assertThat(captor.getValue().test(proposal("other", 42L, "turn-1", 1,
+                Instant.now().plusSeconds(60), 10L))).isFalse();
+        assertThat(captor.getValue().test(proposal("s1", 43L, "turn-1", 1,
+                Instant.now().plusSeconds(60), 10L))).isFalse();
+        assertThat(captor.getValue().test(proposal("s1", 42L, "turn-1", 1,
+                Instant.now().minusSeconds(1), 10L))).isFalse();
+        assertThat(captor.getValue().test(proposal("s1", 42L, "turn-2", 1,
+                Instant.now().plusSeconds(60), 10L))).isFalse();
+        verifyNoInteractions(cartService);
+    }
+
+    @Test
+    void cancelPredicateRequiresSessionAndOwner() {
+        when(proposalStore.removeIf(eq("p1"), any())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.cancel("p1", "s1", principal(42L)))
+                .isInstanceOf(CartProposalNotFoundException.class);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.function.Predicate<PendingCartProposal>> captor =
+                ArgumentCaptor.forClass(java.util.function.Predicate.class);
+        verify(proposalStore).removeIf(eq("p1"), captor.capture());
+        assertThat(captor.getValue().test(proposal("s1", 42L, "turn-1", 1,
+                Instant.now().plusSeconds(60), 10L))).isTrue();
+        assertThat(captor.getValue().test(proposal("other", 42L, "turn-1", 1,
+                Instant.now().plusSeconds(60), 10L))).isFalse();
+        assertThat(captor.getValue().test(proposal("s1", 43L, "turn-1", 1,
+                Instant.now().plusSeconds(60), 10L))).isFalse();
     }
 
     @Test
     void confirmLatestUsesLatestPendingProposalForOwnerSession() {
         when(proposalStore.findLatestProposalId(null, "s1")).thenReturn(Optional.of("p1"));
-        when(proposalStore.consume("p1")).thenReturn(Optional.of(
+        when(proposalStore.removeIf(eq("p1"), any())).thenReturn(Optional.of(
                 proposal("s1", null, "turn-1", 2, Instant.now().plusSeconds(60), 10L)));
         when(variantRepository.findById(10L)).thenReturn(Optional.of(variantWithOptions()));
 
@@ -339,14 +383,13 @@ class CartProposalServiceTest {
         assertThat(response.getChannel()).isEqualTo(CartConfirmationChannel.GUEST_LOCAL);
         assertThat(response.getProposalId()).isEqualTo("p1");
         verify(proposalStore).findLatestProposalId(null, "s1");
-        verify(proposalStore).consume("p1");
+        verify(proposalStore).removeIf(eq("p1"), any());
     }
 
     @Test
     void confirmLatestRejectsSameTurnLatestProposal() {
         when(proposalStore.findLatestProposalId(null, "s1")).thenReturn(Optional.of("p1"));
-        when(proposalStore.consume("p1")).thenReturn(Optional.of(
-                proposal("s1", null, "turn-1", 1, Instant.now().plusSeconds(60), 10L)));
+        when(proposalStore.removeIf(eq("p1"), any())).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.confirmLatest("s1", null, "turn-1"))
                 .isInstanceOf(CartProposalNotFoundException.class);
@@ -359,13 +402,13 @@ class CartProposalServiceTest {
 
         assertThatThrownBy(() -> service.confirmLatest("s1", null, "turn-2"))
                 .isInstanceOf(CartProposalNotFoundException.class);
-        verify(proposalStore, never()).consume(any());
+        verify(proposalStore, never()).removeIf(any(), any());
     }
 
     @Test
     void authenticatedConfirmAddsToServerCartAndReturnsSummary() {
         UserPrincipal principal = principal(42L);
-        when(proposalStore.consume("p1")).thenReturn(Optional.of(
+        when(proposalStore.removeIf(eq("p1"), any())).thenReturn(Optional.of(
                 proposal("s1", 42L, "turn-1", 2, Instant.now().plusSeconds(60), 10L)));
         when(variantRepository.findById(10L)).thenReturn(Optional.of(variantWithOptions()));
         when(cartService.addItem(any(CartItemRequest.class), eq(principal)))
@@ -384,27 +427,24 @@ class CartProposalServiceTest {
     }
 
     @Test
-    void confirmRejectsWrongSessionAndWrongUserAfterSingleConsume() {
-        when(proposalStore.consume("p1")).thenReturn(Optional.of(
-                proposal("s1", 42L, "turn-1", 1, Instant.now().plusSeconds(60), 10L)));
+    void confirmRejectsWrongSessionAndWrongUserWithoutConsuming() {
+        when(proposalStore.removeIf(eq("p1"), any())).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.confirm("p1", "other-session", principal(42L), null))
                 .isInstanceOf(CartProposalNotFoundException.class);
-        verify(proposalStore).consume("p1");
+        verify(proposalStore).removeIf(eq("p1"), any());
         verifyNoInteractions(cartService);
 
-        when(proposalStore.consume("p2")).thenReturn(Optional.of(
-                proposal("s1", 42L, "turn-1", 1, Instant.now().plusSeconds(60), 10L)));
+        when(proposalStore.removeIf(eq("p2"), any())).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.confirm("p2", "s1", principal(43L), null))
                 .isInstanceOf(CartProposalNotFoundException.class);
-        verify(proposalStore).consume("p2");
+        verify(proposalStore).removeIf(eq("p2"), any());
         verifyNoInteractions(cartService);
     }
 
     @Test
     void confirmRejectsSameTurnToolConfirmation() {
-        when(proposalStore.consume("p1")).thenReturn(Optional.of(
-                proposal("s1", null, "turn-1", 1, Instant.now().plusSeconds(60), 10L)));
+        when(proposalStore.removeIf(eq("p1"), any())).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.confirm("p1", "s1", null, "turn-1"))
                 .isInstanceOf(CartProposalNotFoundException.class);
@@ -413,8 +453,7 @@ class CartProposalServiceTest {
 
     @Test
     void confirmRejectsExpiredProposal() {
-        when(proposalStore.consume("p1")).thenReturn(Optional.of(
-                proposal("s1", null, "turn-1", 1, Instant.now().minusSeconds(1), 10L)));
+        when(proposalStore.removeIf(eq("p1"), any())).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.confirm("p1", "s1", null, null))
                 .isInstanceOf(CartProposalNotFoundException.class);
@@ -423,13 +462,13 @@ class CartProposalServiceTest {
 
     @Test
     void confirmRevalidatesVariantAndStock() {
-        when(proposalStore.consume("p1")).thenReturn(Optional.of(
+        when(proposalStore.removeIf(eq("p1"), any())).thenReturn(Optional.of(
                 proposal("s1", null, "turn-1", 1, Instant.now().plusSeconds(60), 10L)));
         when(variantRepository.findById(10L)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.confirm("p1", "s1", null, null))
                 .isInstanceOf(ProductVariantNotFoundException.class);
 
-        when(proposalStore.consume("p2")).thenReturn(Optional.of(
+        when(proposalStore.removeIf(eq("p2"), any())).thenReturn(Optional.of(
                 proposal("s1", null, "turn-1", 5, Instant.now().plusSeconds(60), 10L)));
         when(variantRepository.findById(10L)).thenReturn(Optional.of(variantWithOptions()));
         assertThatThrownBy(() -> service.confirm("p2", "s1", null, null))
@@ -438,25 +477,20 @@ class CartProposalServiceTest {
     }
 
     @Test
-    void cancelDeletesOwnedProposalAndRejectsMismatch() {
-        when(proposalStore.find("p1")).thenReturn(Optional.of(
-                proposal("s1", 42L, "turn-1", 1, Instant.now().plusSeconds(60), 10L)));
-
-        assertThatThrownBy(() -> service.cancel("p1", "other", principal(42L)))
-                .isInstanceOf(CartProposalNotFoundException.class);
-        verify(proposalStore, never()).delete("p1");
-
-        assertThatThrownBy(() -> service.cancel("p1", "s1", principal(43L)))
-                .isInstanceOf(CartProposalNotFoundException.class);
-        verify(proposalStore, never()).delete("p1");
+    void cancelRemovesOwnedProposalAndClearsLatestIndex() {
+        PendingCartProposal owned = proposal("s1", 42L, "turn-1", 1,
+                Instant.now().plusSeconds(60), 10L);
+        when(proposalStore.removeIf(eq("p1"), any())).thenReturn(Optional.of(owned));
 
         service.cancel("p1", "s1", principal(42L));
-        verify(proposalStore).delete("p1");
+
+        verify(proposalStore).removeIf(eq("p1"), any());
+        verify(proposalStore).clearLatestIfMatches(owned);
     }
 
     @Test
     void cancelMissingProposalIsNotFound() {
-        when(proposalStore.find("missing")).thenReturn(Optional.empty());
+        when(proposalStore.removeIf(eq("missing"), any())).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.cancel("missing", "s1", null))
                 .isInstanceOf(CartProposalNotFoundException.class);

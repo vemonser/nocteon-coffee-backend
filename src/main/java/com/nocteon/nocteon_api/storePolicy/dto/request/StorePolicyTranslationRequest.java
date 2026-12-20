@@ -20,6 +20,7 @@ public class StorePolicyTranslationRequest implements TranslationRequest {
     private String title;
 
     @NotBlank(message = "{validation.policy.content.notBlank}")
+    @Size(max = 20000, message = "{validation.policy.content.size}")
     private String content;
 
     @Override

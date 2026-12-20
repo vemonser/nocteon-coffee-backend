@@ -687,6 +687,79 @@ class AiChatFunctionsTest {
         assertThat(turn.getStorePolicy("returns")).isEqualTo(AiChatFunctions.POLICY_UNAVAILABLE);
     }
 
+    @Test
+    void productDetailsAndBrewingToolUseTheTurnLanguage() {
+        Product product = fullCoffee();
+        product.getTranslations().add(ProductTranslation.builder()
+                .language("ar").name("يرجاشيف").build());
+        BrewingMethod turkish = BrewingMethod.builder()
+                .id(2L)
+                .slug("turkish")
+                .translations(List.of(
+                        BrewingMethodTranslation.builder().language(EN).name("Turkish")
+                                .description("English guide").build(),
+                        BrewingMethodTranslation.builder().language("ar").name("قهوة تركي")
+                                .description("دليل عربي").build()))
+                .build();
+        product.getBrewingMethods().add(ProductBrewingMethod.builder()
+                .id(1L).product(product).brewingMethod(turkish).score(98).build());
+        when(productRepository.findBySlug("yirgacheffe")).thenReturn(Optional.of(product));
+        when(brewingMethodRepository.findBySlugWithTranslations("turkish"))
+                .thenReturn(Optional.of(turkish));
+        when(productBrewingMethodRepository.findRankedActiveByBrewingMethodSlug(
+                eq("turkish"), any(Pageable.class)))
+                .thenReturn(List.of(ProductBrewingMethod.builder()
+                        .id(1L).product(product(1L, "brazil-mogiana"))
+                        .brewingMethod(turkish).score(98).build()));
+        AiChatFunctions arabicTurn = functions.newTurn(
+                new AiTurnContext("s1", "t-ar", null, "ar"));
+
+        assertThat(arabicTurn.getProductDetails("yirgacheffe"))
+                .contains("الأنسب / ممتازة جدًا")
+                .contains("قهوة تركي")
+                .doesNotContain("Excellent match");
+        assertThat(arabicTurn.findProductsForBrewingMethod("turkish", 3))
+                .contains("الأنسب / ممتازة جدًا")
+                .contains("قهوة تركي")
+                .doesNotContain("Excellent match");
+    }
+
+    @Test
+    void brewingGuideUsesTheTurnLanguage() {
+        when(brewingMethodRepository.findBySlugWithTranslations("v60"))
+                .thenReturn(Optional.of(BrewingMethod.builder()
+                        .id(1L).slug("v60")
+                        .translations(List.of(
+                                BrewingMethodTranslation.builder().language(EN).name("V60")
+                                        .description("English guide").build(),
+                                BrewingMethodTranslation.builder().language("ar").name("V60")
+                                        .description("دليل عربي").build()))
+                        .build()));
+        AiChatFunctions arabicTurn = functions.newTurn(
+                new AiTurnContext("s1", "t-guide", null, "ar"));
+
+        assertThat(arabicTurn.getBrewingGuide("v60")).contains("دليل عربي");
+    }
+
+    @Test
+    void toolCallsAreCappedPerTurnAndResetForNextTurn() {
+        when(brewingMethodRepository.findBySlugWithTranslations(any()))
+                .thenReturn(Optional.empty());
+        for (int i = 0; i < 8; i++) {
+            assertThat(functions.getBrewingGuide("v60"))
+                    .isNotEqualTo(AiChatFunctions.TOOL_LIMIT_REACHED);
+        }
+
+        assertThat(functions.getBrewingGuide("v60")).isEqualTo(AiChatFunctions.TOOL_LIMIT_REACHED);
+        assertThat(functions.searchProducts("fruity", 3))
+                .containsExactly(AiChatFunctions.TOOL_LIMIT_REACHED);
+        verify(aiSearchService, never()).semanticCandidates(any(), any(Integer.class));
+
+        AiChatFunctions nextTurn = functions.newTurn(TURN);
+        assertThat(nextTurn.getBrewingGuide("v60"))
+                .isNotEqualTo(AiChatFunctions.TOOL_LIMIT_REACHED);
+    }
+
     // --- get_my_orders / get_order_status --------------------------------------------------------
 
     @Test

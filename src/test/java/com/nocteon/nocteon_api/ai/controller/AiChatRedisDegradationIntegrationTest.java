@@ -69,7 +69,7 @@ class AiChatRedisDegradationIntegrationTest {
                 .thenThrow(new RedisConnectionFailureException("redis down"));
         doThrow(new RedisConnectionFailureException("redis down"))
                 .when(sessionStore).append(any(), anyString(), anyString(), anyString());
-        when(cartProposalStore.consume(anyString()))
+        when(cartProposalStore.removeIf(anyString(), any()))
                 .thenThrow(new CartProposalUnavailableException());
     }
 

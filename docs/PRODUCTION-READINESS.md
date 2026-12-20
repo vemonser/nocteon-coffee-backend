@@ -11,7 +11,7 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
 
 ## Already green
 
-- `./mvnw -B clean verify` — 1481 tests, 0 failures, 0 errors (2026-12-20).
+- `./mvnw -B clean verify` — 1496 tests, 0 failures, 0 errors (2026-12-21).
 - Trash responses for the coffee-data lookups expose `deletedAt` (merged
   `fix/trash-deleted-at`; `TrashBinIntegrationTest` covers the origin trash list).
 - Auth P1s: `adminCreate` refuses a non-CUSTOMER role without `user:change_role`
@@ -191,32 +191,41 @@ Last updated: 2026-12-20. This is the deploy checklist, not a wish list.
     `done`; provider failures emit any accumulated products/cart side-effect
     events before the terminal error.
   - Tools: existing catalog search/details/guides plus
-    `find_products_for_brewing_method` (0–100 scores mapped to labels;
-    numeric scores never reach the model), `get_store_policy` (published only),
+    `find_products_for_brewing_method` (0–100 scores mapped to localized
+    AR/EN labels by turn language; numeric scores never reach the model),
+    `get_store_policy` (published policies with both ar+en only),
     owner-scoped `get_my_orders` / `get_order_status` from the JWT (guests are
     told to log in), and `propose_add_to_cart` / `confirm_cart_proposal`
     (Redis pending proposal + owner-scoped latest-pending index for typed
-    confirmation in a later turn, 10-minute TTL, single-use atomic consume;
+    confirmation in a later turn, 10-minute TTL, atomic compare-and-delete
+    so wrong callers cannot burn proposals and confirm/cancel has one winner;
     multi-variant products require the visitor's matching choice; guest gets
     `GUEST_LOCAL` action, authenticated gets `SERVER_CART`; concurrent confirms
-    add once; failed/expired/mismatched proposals are opaque 404).
+    add once; failed/expired/mismatched proposals are opaque 404). Tool calls
+    are capped at 8 per turn; policy content is capped at 20,000 characters.
   - Store policy dashboard API `/api/dashboard/policies` (list/get/create/
     update/soft-delete/restore/permanent) gated by ADMIN `policy:*`
-    permissions, bilingual ar/en validation, HTML rejected, version increment,
-    audit rows.
-  - Seeds: `turkish`, `moka-pot`, `filter` brewing methods with AR/EN guides;
-    suitability scores added for the four seeded coffees (Brazil Mogiana
-    Turkish 98 / Filter 86 / Moka Pot 94); three unpublished draft policies
-    (`returns`, `usage`, `shipping`) waiting for approved copy. Re-run
-    `POST /api/dashboard/ai/reindex` after seed/catalog changes.
+    permissions, bilingual ar/en validation, HTML rejection, version increment,
+    audit rows (including restore with `ENTITY_RESTORE` + version bump).
+  - Seeds: `turkish`, `moka-pot`, `filter` brewing methods with AR/EN guides
+    (linked by slug, not ids); suitability scores added for the four seeded
+    coffees (Brazil Mogiana Turkish 98 / Filter 86 / Moka Pot 94); three
+    unpublished draft policies (`returns`, `usage`, `shipping`) waiting for
+    approved copy. **Production Flyway loads only `db/migration`, not
+    `db/seed`**: in production create brewing methods/guides, product scores
+    and published policies via the dashboard/admin API after first login.
+    Re-run `POST /api/dashboard/ai/reindex` after seed/catalog changes.
   - Tests: `AiChatServiceTest`, `AiChatStreamIntegrationTest`,
     `AiChatStreamDisabledIntegrationTest`, `AiChatFunctionsTest`,
-    `AiChatPromptContractTest`, `CartProposalStoreTest`,
+    `AiChatPromptContractTest`, `AiChatSessionOwnershipIntegrationTest`
+    (including real Bearer JWT), `AiChatRedisDegradationIntegrationTest`,
+    `AiChatControllerFailureEventsTest`, `CartProposalStoreTest`,
     `CartProposalServiceTest`, `AiCartConfirmationIntegrationTest`,
     `CustomerOrderLookupTest`/`CustomerOrderLookupIntegrationTest`,
     `StorePolicyCrudIntegrationTest`, `StorePolicyLookupServiceTest`,
     `AiAssistantSeedDataTest`, `BrewingSuitabilityTest`,
-    `BrewingMethodAliasesTest`.
+    `BrewingMethodAliasesTest`, `RateLimitFilterTest`,
+    `JwtAuthFilterRedisOutageTest`.
 
 ## Deploy blockers (must)
 

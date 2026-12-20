@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.UUID;
@@ -27,6 +28,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nocteon.nocteon_api.NocteonApiApplication;
 import com.nocteon.nocteon_api.ai.service.AiChatSessionStore;
 import com.nocteon.nocteon_api.auth.entity.User;
+import com.nocteon.nocteon_api.auth.enums.Provider;
+import com.nocteon.nocteon_api.auth.repository.UserRepository;
+import com.nocteon.nocteon_api.auth.security.JwtService;
 import com.nocteon.nocteon_api.auth.security.UserPrincipal;
 import com.nocteon.nocteon_api.support.TestJwtKeys;
 
@@ -36,6 +40,8 @@ class AiChatSessionOwnershipIntegrationTest {
 
     @Autowired private MockMvc mockMvc;
     @Autowired private AiChatSessionStore sessionStore;
+    @Autowired private JwtService jwtService;
+    @Autowired private UserRepository userRepository;
 
     @MockitoBean private ChatModel chatModel;
 
@@ -93,6 +99,38 @@ class AiChatSessionOwnershipIntegrationTest {
         assertThat(guest.toString()).contains("secret from guest")
                 .doesNotContain("secret from user one")
                 .doesNotContain("secret from user two");
+    }
+
+    @Test
+    void historyWithRealBearerTokenResolvesOwnerScope() throws Exception {
+        String sid = "bearer-" + UUID.randomUUID();
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        User user = userRepository.save(User.builder()
+                .username("chat-bearer-" + suffix)
+                .email("chat-bearer-" + suffix + "@example.test")
+                .password("x")
+                .provider(Provider.LOCAL)
+                .role("CUSTOMER")
+                .enabled(true)
+                .isActive(true)
+                .build());
+        try {
+            String token = jwtService.generateAccessToken(UserPrincipal.create(user));
+            sessionStore.append(user.getId(), sid, "bearer secret", "reply");
+
+            mockMvc.perform(get("/api/ai/chat/history")
+                            .param("sessionId", sid)
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[0].content").value("bearer secret"));
+
+            mockMvc.perform(get("/api/ai/chat/history").param("sessionId", sid))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").isEmpty());
+        } finally {
+            sessionStore.clear(user.getId(), sid);
+            userRepository.deleteById(user.getId());
+        }
     }
 
     @Test

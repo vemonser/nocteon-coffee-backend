@@ -1,9 +1,12 @@
 package com.nocteon.nocteon_api.cart.proposal;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -18,6 +21,15 @@ public class CartProposalStore {
 
     public static final Duration TTL = Duration.ofMinutes(10);
     private static final String KEY_PREFIX = "ai:cart:proposal:";
+
+    /**
+     * Compare-and-delete: only the caller whose validated snapshot still equals the stored value
+     * can remove it. Wrong owners never delete; concurrent confirm/cancel has one winner.
+     */
+    private static final DefaultRedisScript<Long> DELETE_IF_UNCHANGED = new DefaultRedisScript<>(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then "
+                    + "return redis.call('DEL', KEYS[1]) else return 0 end",
+            Long.class);
 
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
@@ -49,6 +61,38 @@ public class CartProposalStore {
             throw e;
         } catch (Exception e) {
             log.warn("Could not consume cart proposal: {}", e.getMessage());
+            throw new CartProposalUnavailableException();
+        }
+    }
+
+    /**
+     * Validates the stored proposal and removes it atomically only if it still matches what was
+     * validated. A rejected predicate leaves the proposal untouched, so an invalid caller cannot
+     * burn the owner's pending proposal.
+     */
+    public Optional<PendingCartProposal> removeIf(String proposalId,
+            Predicate<PendingCartProposal> condition) {
+        if (!StringUtils.hasText(proposalId) || condition == null) {
+            return Optional.empty();
+        }
+        try {
+            String key = key(proposalId);
+            String raw = redisTemplate.opsForValue().get(key);
+            if (!StringUtils.hasText(raw)) {
+                return Optional.empty();
+            }
+            Optional<PendingCartProposal> parsed = read(raw);
+            if (parsed.isEmpty() || !condition.test(parsed.get())) {
+                return Optional.empty();
+            }
+            Long deleted = redisTemplate.execute(DELETE_IF_UNCHANGED, List.of(key), raw);
+            if (deleted == null || deleted == 0L) {
+                return Optional.empty();
+            }
+            clearLatestIfMatches(parsed.get());
+            return parsed;
+        } catch (Exception e) {
+            log.warn("Could not remove cart proposal: {}", e.getMessage());
             throw new CartProposalUnavailableException();
         }
     }

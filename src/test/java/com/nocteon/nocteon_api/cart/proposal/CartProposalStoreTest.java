@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -14,9 +15,9 @@ import static org.mockito.Mockito.when;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
-import org.mockito.Mockito;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -104,6 +105,53 @@ class CartProposalStoreTest {
         when(valueOperations.get("ai:cart:proposal:latest:user:42:s1"))
                 .thenThrow(new RedisConnectionFailureException("redis down"));
         assertThatThrownBy(() -> store.findLatestProposalId(42L, "s1"))
+                .isInstanceOf(CartProposalUnavailableException.class);
+    }
+
+    @Test
+    void removeIfDoesNotDeleteWhenConditionRejects() throws Exception {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get(KEY)).thenReturn(mapper.writeValueAsString(proposal()));
+
+        assertThat(store.removeIf("p1", p -> false)).isEmpty();
+
+        verify(redisTemplate, never()).execute(org.mockito.ArgumentMatchers.any(org.springframework.data.redis.core.script.RedisScript.class), anyList(), any());
+        verify(redisTemplate, never()).delete(KEY);
+    }
+
+    @Test
+    void removeIfDeletesAtomicallyWhenConditionMatches() throws Exception {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        String raw = mapper.writeValueAsString(proposal());
+        when(valueOperations.get(KEY)).thenReturn(raw);
+        when(valueOperations.get("ai:cart:proposal:latest:guest:s1")).thenReturn("p1");
+        when(redisTemplate.execute(
+                org.mockito.ArgumentMatchers.any(org.springframework.data.redis.core.script.RedisScript.class),
+                eq(List.of(KEY)), eq(raw))).thenReturn(1L);
+
+        assertThat(store.removeIf("p1", p -> true)).contains(proposal());
+
+        verify(redisTemplate).delete("ai:cart:proposal:latest:guest:s1");
+    }
+
+    @Test
+    void removeIfLosesTheRaceWhenAnotherCallerAlreadyRemovedIt() throws Exception {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get(KEY)).thenReturn(mapper.writeValueAsString(proposal()));
+        when(redisTemplate.execute(
+                org.mockito.ArgumentMatchers.any(org.springframework.data.redis.core.script.RedisScript.class),
+                eq(List.of(KEY)), any())).thenReturn(0L);
+
+        assertThat(store.removeIf("p1", p -> true)).isEmpty();
+        verify(redisTemplate, never()).delete("ai:cart:proposal:latest:guest:s1");
+    }
+
+    @Test
+    void removeIfFailsClosedWhenRedisIsDown() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get(KEY)).thenThrow(new RedisConnectionFailureException("redis down"));
+
+        assertThatThrownBy(() -> store.removeIf("p1", p -> true))
                 .isInstanceOf(CartProposalUnavailableException.class);
     }
 

@@ -58,12 +58,16 @@ public class BrewingGuideLookup {
      * @return the stored description, or {@link #UNKNOWN_BREWING_METHOD}
      */
     public String guideFor(String method) {
+        return guideFor(method, TranslatedNames.currentLanguage());
+    }
+
+    public String guideFor(String method, String language) {
         Optional<BrewingMethod> found = brewingMethodRepository.findBySlugWithTranslations(method);
         if (found.isEmpty()) {
             return UNKNOWN_BREWING_METHOD;
         }
 
-        String description = descriptionFor(found.get(), TranslatedNames.currentLanguage());
+        String description = descriptionFor(found.get(), language);
         return StringUtils.hasText(description) ? description.trim() : UNKNOWN_BREWING_METHOD;
     }
 

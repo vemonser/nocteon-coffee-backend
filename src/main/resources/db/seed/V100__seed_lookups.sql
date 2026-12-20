@@ -238,16 +238,22 @@ VALUES
 (5,'ar','فرنش برس','استخدم طحنة خشنة ونسبة 1:15 بماء 92–96°م. انقع لمدة 4 دقائق ثم اضغط المكبس ببطء.'),
 
 (6,'en','Cold Brew','Use a coarse grind and a 1:8 coffee-to-water ratio with cold water. Steep in the fridge for 12–18 hours, then strain and dilute to taste.'),
-(6,'ar','كولد برو','استخدم طحنة خشنة ونسبة 1:8 قهوة إلى ماء بارد. انقع في الثلاجة 12–18 ساعة ثم صفِّه وخففه حسب الرغبة.'),
+(6,'ar','كولد برو','استخدم طحنة خشنة ونسبة 1:8 قهوة إلى ماء بارد. انقع في الثلاجة 12–18 ساعة ثم صفِّه وخففه حسب الرغبة.');
 
-(7,'en','Turkish','Use a fine grind like powder and a 1:10 ratio with cold water. Heat gently while stirring, remove from heat just before it boils, and let the grounds settle before serving.'),
-(7,'ar','قهوة تركي','استخدم طحنة ناعمة جداً مثل البودرة ونسبة 1:10 مع ماء بارد. سخّن بهدوء مع التحريك ثم ارفع عن النار قبل الغليان ودع التفلة تستقر قبل التقديم.'),
-
-(8,'en','Moka Pot','Use a fine-medium grind and fill the basket without tamping. Add hot water to the base, heat on low, and remove from the heat as soon as the coffee starts to flow strongly.'),
-(8,'ar','موكا بوت','استخدم طحنة ناعمة متوسطة واملأ السلة دون ضغط. أضف ماء ساخناً إلى القاعدة وسخّن على نار هادئة ثم ارفع عن النار بمجرد أن يبدأ القهوة بالتدفق بقوة.'),
-
-(9,'en','Filter','Use a medium grind and a 1:15–1:16 ratio with water at 92–96°C. Bloom briefly, then brew steadily for about 3–4 minutes.'),
-(9,'ar','فلتر','استخدم طحنة متوسطة ونسبة 1:15–1:16 بماء 92–96°م. بلّل القهوة قليلاً ثم أكمل التحضير بانتظام لمدة 3–4 دقائق.');
+-- Newer methods are linked by slug rather than hard-coded ids so seed ordering cannot
+-- silently attach a guide to the wrong method.
+INSERT INTO brewing_method_translations
+(brewing_method_id, language, name, description)
+SELECT b.id, v.language, v.name, v.description
+FROM brewing_methods b
+JOIN (VALUES
+    ('turkish', 'en', 'Turkish', 'Use a fine grind like powder and a 1:10 ratio with cold water. Heat gently while stirring, remove from heat just before it boils, and let the grounds settle before serving.'),
+    ('turkish', 'ar', 'قهوة تركي', 'استخدم طحنة ناعمة جداً مثل البودرة ونسبة 1:10 مع ماء بارد. سخّن بهدوء مع التحريك ثم ارفع عن النار قبل الغليان ودع التفلة تستقر قبل التقديم.'),
+    ('moka-pot', 'en', 'Moka Pot', 'Use a fine-medium grind and fill the basket without tamping. Add hot water to the base, heat on low, and remove from the heat as soon as the coffee starts to flow strongly.'),
+    ('moka-pot', 'ar', 'موكا بوت', 'استخدم طحنة ناعمة متوسطة واملأ السلة دون ضغط. أضف ماء ساخناً إلى القاعدة وسخّن على نار هادئة ثم ارفع عن النار بمجرد أن يبدأ القهوة بالتدفق بقوة.'),
+    ('filter', 'en', 'Filter', 'Use a medium grind and a 1:15–1:16 ratio with water at 92–96°C. Bloom briefly, then brew steadily for about 3–4 minutes.'),
+    ('filter', 'ar', 'فلتر', 'استخدم طحنة متوسطة ونسبة 1:15–1:16 بماء 92–96°م. بلّل القهوة قليلاً ثم أكمل التحضير بانتظام لمدة 3–4 دقائق.')
+) AS v(slug, language, name, description) ON b.slug = v.slug;
 
 -- =========================================================
 -- Pairings

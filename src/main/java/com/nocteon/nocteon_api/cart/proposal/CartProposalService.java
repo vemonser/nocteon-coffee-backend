@@ -132,19 +132,17 @@ public class CartProposalService {
         if (!StringUtils.hasText(proposalId) || !StringUtils.hasText(sessionId)) {
             throw new CartProposalNotFoundException();
         }
-        PendingCartProposal proposal = proposalStore.consume(proposalId)
+        Long principalId = principal == null ? null : principal.getUserId();
+        Instant now = Instant.now();
+        PendingCartProposal proposal = proposalStore.removeIf(proposalId, candidate ->
+                        sessionId.trim().equals(candidate.sessionId())
+                                && Objects.equals(candidate.userId(), principalId)
+                                && candidate.expiresAt() != null
+                                && candidate.expiresAt().isAfter(now)
+                                && (currentTurnId == null || !currentTurnId.equals(candidate.turnId())))
                 .orElseThrow(CartProposalNotFoundException::new);
 
-        Long principalId = principal == null ? null : principal.getUserId();
-        boolean wrongOwner = !sessionId.trim().equals(proposal.sessionId())
-                || !Objects.equals(proposal.userId(), principalId);
-        boolean expired = proposal.expiresAt() == null || !proposal.expiresAt().isAfter(Instant.now());
-        boolean sameTurn = currentTurnId != null && currentTurnId.equals(proposal.turnId());
-        if (wrongOwner || expired || sameTurn) {
-            throw new CartProposalNotFoundException();
-        }
-
-        // Revalidation runs in its own short read transaction, outside the Redis consume above.
+        // Revalidation runs in its own short read transaction, outside the Redis remove above.
         transactions.execute(status -> {
             revalidate(proposal);
             return null;
@@ -213,14 +211,11 @@ public class CartProposalService {
         if (!StringUtils.hasText(proposalId) || !StringUtils.hasText(sessionId)) {
             throw new CartProposalNotFoundException();
         }
-        PendingCartProposal proposal = proposalStore.find(proposalId)
-                .orElseThrow(CartProposalNotFoundException::new);
         Long principalId = principal == null ? null : principal.getUserId();
-        if (!sessionId.trim().equals(proposal.sessionId())
-                || !Objects.equals(proposal.userId(), principalId)) {
-            throw new CartProposalNotFoundException();
-        }
-        proposalStore.delete(proposalId);
+        PendingCartProposal proposal = proposalStore.removeIf(proposalId, candidate ->
+                        sessionId.trim().equals(candidate.sessionId())
+                                && Objects.equals(candidate.userId(), principalId))
+                .orElseThrow(CartProposalNotFoundException::new);
         proposalStore.clearLatestIfMatches(proposal);
     }
 

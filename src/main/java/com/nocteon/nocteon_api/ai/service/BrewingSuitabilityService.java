@@ -33,6 +33,10 @@ public class BrewingSuitabilityService {
     }
 
     public BrewingMatches matchesFor(String methodInput, Integer limit) {
+        return matchesFor(methodInput, limit, TranslatedNames.currentLanguage());
+    }
+
+    public BrewingMatches matchesFor(String methodInput, Integer limit, String language) {
         String slug = BrewingMethodAliases.canonicalSlug(methodInput);
         if (!StringUtils.hasText(slug)) {
             return new BrewingMatches(List.of(), availableMethods("No brewing method was provided."));
@@ -65,7 +69,7 @@ public class BrewingSuitabilityService {
                 continue;
             }
             slugs.add(productSlug);
-            lines.add((lines.size() + 1) + ". " + productSlug + " — " + suitability.label());
+            lines.add((lines.size() + 1) + ". " + productSlug + " — " + suitability.label(language));
             if (lines.size() >= max) {
                 break;
             }
@@ -78,7 +82,7 @@ public class BrewingSuitabilityService {
         }
 
         String methodName = TranslatedNames.nameIn(
-                method.get().getTranslations(), TranslatedNames.currentLanguage(),
+                method.get().getTranslations(), language,
                 BrewingMethodTranslation::getName);
         if (!StringUtils.hasText(methodName)) {
             methodName = slug;

@@ -238,6 +238,58 @@ class StorePolicyCrudIntegrationTest {
     }
 
     @Test
+    void rejectsNullTranslationElementAndOversizedContent() throws Exception {
+        String nullElement = """
+                {
+                  "published": true,
+                  "translations": [
+                    {"language": "en", "title": "Null element %s", "content": "ok"},
+                    null,
+                    {"language": "ar", "title": "عنصر فارغ %s", "content": "محتوى"}
+                  ]
+                }
+                """.formatted(suffix, suffix);
+        mockMvc.perform(post("/api/dashboard/policies")
+                        .with(user(UserPrincipal.create(admin)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(nullElement))
+                .andExpect(status().isBadRequest());
+
+        String huge = "a".repeat(20001);
+        mockMvc.perform(post("/api/dashboard/policies")
+                        .with(user(UserPrincipal.create(admin)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body("Oversized " + suffix, huge, "كبير " + suffix, "محتوى", true)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void restoreIsAuditedAndBumpsVersion() throws Exception {
+        String slug = createPolicy("Restore Audit " + suffix, "Restore content", true);
+        Long id = jdbcTemplate.queryForObject(
+                "SELECT id FROM store_policies WHERE slug = ?", Long.class, slug);
+
+        mockMvc.perform(delete("/api/dashboard/policies/{slug}", slug)
+                        .with(user(UserPrincipal.create(admin))))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(patch("/api/dashboard/policies/{id}/restore", id)
+                        .with(user(UserPrincipal.create(admin))))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/dashboard/policies/{slug}", slug)
+                        .with(user(UserPrincipal.create(admin))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(2))
+                .andExpect(jsonPath("$.data.published").value(true));
+
+        Integer audits = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM audit_logs
+                WHERE action = 'ENTITY_RESTORE' AND entity_type = 'StorePolicy' AND entity_slug = ?
+                """, Integer.class, slug);
+        assertThat(audits).isEqualTo(1);
+    }
+
+    @Test
     void softDeleteRestoreAndPermanentDeleteFollowTrashRules() throws Exception {
         String title = "Trash Policy " + suffix;
         String slug = createPolicy(title, "Trash content", false);

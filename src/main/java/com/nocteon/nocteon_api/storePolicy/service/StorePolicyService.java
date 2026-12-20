@@ -210,8 +210,12 @@ public class StorePolicyService {
         if (storePolicyRepository.existsBySlug(policy.getSlug())) {
             throw new DuplicateTranslationException();
         }
+        Map<String, Object> before = restoreFields(policy);
         policy.setDeletedAt(null);
+        policy.setVersion(policy.getVersion() + 1);
         storePolicyRepository.save(policy);
+        domainAudit.updated(AuditAction.ENTITY_RESTORE, ENTITY, policy.getId(), policy.getSlug(),
+                before, restoreFields(policy));
         log.info("Store policy restored: {}", policy.getSlug());
     }
 
@@ -229,9 +233,13 @@ public class StorePolicyService {
         if (request == null || request.getTranslations() == null) {
             throw new InvalidTranslationException();
         }
+        if (request.getTranslations().stream().anyMatch(java.util.Objects::isNull)) {
+            throw new InvalidTranslationException();
+        }
         helper.validateTranslations(request.getTranslations());
         for (StorePolicyTranslationRequest translation : request.getTranslations()) {
-            if (!StringUtils.hasText(translation.getContent())) {
+            if (!StringUtils.hasText(translation.getContent())
+                    || translation.getContent().length() > 20000) {
                 throw new InvalidTranslationException();
             }
             if (HTML_TAG.matcher(translation.getContent()).find()
@@ -239,6 +247,15 @@ public class StorePolicyService {
                 throw new StorePolicyHtmlException();
             }
         }
+    }
+
+    private static Map<String, Object> restoreFields(StorePolicy policy) {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("slug", policy.getSlug());
+        fields.put("published", policy.isPublished());
+        fields.put("version", policy.getVersion());
+        fields.put("deletedAt", policy.getDeletedAt() == null ? null : policy.getDeletedAt().toString());
+        return fields;
     }
 
     private static String englishTitle(StorePolicyRequest request) {

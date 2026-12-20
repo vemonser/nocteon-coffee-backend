@@ -111,6 +111,33 @@ class StorePolicyLookupServiceTest {
     }
 
     @Test
+    void publishedPolicyWithoutBothLanguagesIsIgnored() {
+        StorePolicy onlyEnglish = StorePolicy.builder()
+                .id(2L).slug("partial").isPublished(true).version(1)
+                .translations(List.of(StorePolicyTranslation.builder()
+                        .language("en").title("Partial").content("English only").build()))
+                .build();
+        when(storePolicyRepository.findAllPublished()).thenReturn(List.of(onlyEnglish));
+
+        assertThat(service.policyFor("partial", "en"))
+                .isEqualTo(StorePolicyLookupService.NO_PUBLISHED_POLICY);
+    }
+
+    @Test
+    void partiallyTranslatedPolicyIsNotListedAlongsideValidPolicy() {
+        StorePolicy partial = StorePolicy.builder()
+                .id(2L).slug("partial").isPublished(true).version(1)
+                .translations(List.of(StorePolicyTranslation.builder()
+                        .language("ar").title("جزئي").content("عربي فقط").build()))
+                .build();
+        when(storePolicyRepository.findAllPublished()).thenReturn(List.of(returns(), partial));
+
+        assertThat(service.policyFor("missing", "en"))
+                .contains("returns")
+                .doesNotContain("partial");
+    }
+
+    @Test
     void repositoryFailurePropagatesToTheTool() {
         when(storePolicyRepository.findAllPublished()).thenThrow(new RuntimeException("db down"));
 
