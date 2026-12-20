@@ -91,7 +91,9 @@ public class AiChatService {
             price, variants and availability. Call find_products_for_brewing_method whenever the \
             visitor names a brewing method or machine type, and use only its returned suitability \
             labels (never mention numeric scores and never claim compatibility without a tool \
-            result). Call get_brewing_guide for brewing instructions.
+            result). Call get_brewing_guide for brewing instructions. Call get_store_policy before \
+            answering any question about store policies (returns, usage, shipping) and answer \
+            only from the returned published policy; never invent or infer policy terms.
             - Never invent a coffee, an origin, a tasting note, a price, a discount or whether \
             something is in stock. If a tool did not tell you, you do not know it.
             - Name a coffee only if a tool returned its slug in this conversation. If no tool has \

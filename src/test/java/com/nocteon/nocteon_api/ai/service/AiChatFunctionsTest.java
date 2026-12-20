@@ -41,6 +41,7 @@ import com.nocteon.nocteon_api.product.enums.ProductType;
 import com.nocteon.nocteon_api.product.mapper.ProductResponseMapper;
 import com.nocteon.nocteon_api.product.repository.ProductBrewingMethodRepository;
 import com.nocteon.nocteon_api.product.repository.ProductRepository;
+import com.nocteon.nocteon_api.storePolicy.repository.StorePolicyRepository;
 import org.springframework.data.domain.Pageable;
 import com.nocteon.nocteon_api.roastLevel.entity.RoastLevel;
 import com.nocteon.nocteon_api.roastLevel.entity.RoastLevelTranslation;
@@ -76,6 +77,7 @@ class AiChatFunctionsTest {
     @Mock private ProductResponseMapper productResponseMapper;
     @Mock private BrewingMethodRepository brewingMethodRepository;
     @Mock private ProductBrewingMethodRepository productBrewingMethodRepository;
+    @Mock private StorePolicyRepository storePolicyRepository;
     @Mock private TransactionOperations transactions;
 
     private AiChatFunctions functions;
@@ -97,13 +99,17 @@ class AiChatFunctionsTest {
         // The collaborators are the real ones over mocked repositories, so the three-state
         // contract, the ranking and the card projection are exercised end to end rather than
         // stubbed out. Only the database boundary is faked.
-        functions = new AiChatFunctions(
+        functions = newFunctions(new StorePolicyLookupService(storePolicyRepository)).newTurn(TURN);
+    }
+
+    private AiChatFunctions newFunctions(StorePolicyLookupService policyLookup) {
+        return new AiChatFunctions(
                 new CatalogSearch(aiSearchService, productRepository),
                 new CoffeeFactSheet(productRepository, transactions),
                 new BrewingGuideLookup(brewingMethodRepository),
                 new ProductCardBuilder(productRepository, productResponseMapper, transactions),
-                new BrewingSuitabilityService(brewingMethodRepository, productBrewingMethodRepository))
-                .newTurn(TURN);
+                new BrewingSuitabilityService(brewingMethodRepository, productBrewingMethodRepository),
+                policyLookup);
     }
 
     /** Similarities in the order the vector store returned them, which is not sorted. */
@@ -638,6 +644,29 @@ class AiChatFunctionsTest {
                 .contains("Turkish")
                 .contains("Excellent match")
                 .doesNotContain("98");
+    }
+
+    // --- get_store_policy ------------------------------------------------------------------------
+
+    @Test
+    void storePolicyToolUsesTurnLanguage() {
+        StorePolicyLookupService policyLookup = org.mockito.Mockito.mock(StorePolicyLookupService.class);
+        when(policyLookup.policyFor("returns", "ar"))
+                .thenReturn("Store policy: الإرجاع والاسترداد\nالإرجاع خلال 14 يوماً.");
+        AiChatFunctions turn = newFunctions(policyLookup)
+                .newTurn(new AiTurnContext("s1", "t2", null, "ar"));
+
+        assertThat(turn.getStorePolicy("returns")).contains("الإرجاع والاسترداد");
+        verify(policyLookup).policyFor("returns", "ar");
+    }
+
+    @Test
+    void storePolicyToolNeverThrows() {
+        StorePolicyLookupService policyLookup = org.mockito.Mockito.mock(StorePolicyLookupService.class);
+        when(policyLookup.policyFor("returns", EN)).thenThrow(new RuntimeException("db down"));
+        AiChatFunctions turn = newFunctions(policyLookup).newTurn(TURN);
+
+        assertThat(turn.getStorePolicy("returns")).isEqualTo(AiChatFunctions.POLICY_UNAVAILABLE);
     }
 
     // --- fixtures ---------------------------------------------------------------------------------

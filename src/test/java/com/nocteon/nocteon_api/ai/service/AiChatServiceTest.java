@@ -32,6 +32,7 @@ import com.nocteon.nocteon_api.product.enums.ProductType;
 import com.nocteon.nocteon_api.product.mapper.ProductResponseMapper;
 import com.nocteon.nocteon_api.product.repository.ProductBrewingMethodRepository;
 import com.nocteon.nocteon_api.product.repository.ProductRepository;
+import com.nocteon.nocteon_api.storePolicy.repository.StorePolicyRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -78,6 +79,7 @@ class AiChatServiceTest {
     @Mock private ProductResponseMapper productResponseMapper;
     @Mock private BrewingMethodRepository brewingMethodRepository;
     @Mock private ProductBrewingMethodRepository productBrewingMethodRepository;
+    @Mock private StorePolicyRepository storePolicyRepository;
     @Mock private TransactionOperations transactions;
 
     private MessageSource messageSource;
@@ -105,7 +107,8 @@ class AiChatServiceTest {
                 new CoffeeFactSheet(productRepository, transactions),
                 new BrewingGuideLookup(brewingMethodRepository),
                 new ProductCardBuilder(productRepository, productResponseMapper, transactions),
-                new BrewingSuitabilityService(brewingMethodRepository, productBrewingMethodRepository)));
+                new BrewingSuitabilityService(brewingMethodRepository, productBrewingMethodRepository),
+                new StorePolicyLookupService(storePolicyRepository)));
 
         service = new AiChatService(chatModel, sessionStore, functions, properties, messageSource);
     }
@@ -436,12 +439,13 @@ class AiChatServiceTest {
 
         assertThat(registered).containsExactlyInAnyOrder(
                 "search_products", "get_product_details", "get_brewing_guide",
-                "find_products_for_brewing_method");
+                "find_products_for_brewing_method", "get_store_policy");
         assertThat(AiChatService.SYSTEM_PROMPT)
                 .contains("search_products")
                 .contains("get_product_details")
                 .contains("get_brewing_guide")
-                .contains("find_products_for_brewing_method");
+                .contains("find_products_for_brewing_method")
+                .contains("get_store_policy");
     }
 
     /**

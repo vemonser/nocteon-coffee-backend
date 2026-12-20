@@ -100,6 +100,10 @@ public class AiChatFunctions {
             "Brewing suitability information is unavailable right now. Tell the visitor you cannot "
                     + "check brewing compatibility and do not guess; list only the stored methods if asked.";
 
+    static final String POLICY_UNAVAILABLE =
+            "Store policies are unavailable right now. Tell the visitor to try later and do not "
+                    + "answer from memory.";
+
     /**
      * Slugs returned by {@code search_products} while serving the turn this instance was minted
      * for.
@@ -114,6 +118,7 @@ public class AiChatFunctions {
     private final BrewingGuideLookup brewingGuides;
     private final ProductCardBuilder cards;
     private final BrewingSuitabilityService brewingSuitability;
+    private final StorePolicyLookupService storePolicyLookup;
     private AiTurnContext context;
 
     /**
@@ -126,7 +131,7 @@ public class AiChatFunctions {
      */
     public AiChatFunctions newTurn(AiTurnContext context) {
         AiChatFunctions turn = new AiChatFunctions(
-                catalogSearch, factSheet, brewingGuides, cards, brewingSuitability);
+                catalogSearch, factSheet, brewingGuides, cards, brewingSuitability, storePolicyLookup);
         turn.context = context;
         return turn;
     }
@@ -314,6 +319,26 @@ public class AiChatFunctions {
             log.warn("Brewing guide unavailable for method {}, reporting nothing: {}",
                     method, e.getMessage());
             return BrewingGuideLookup.UNKNOWN_BREWING_METHOD;
+        }
+    }
+
+    @Tool(name = "get_store_policy",
+            description = """
+                    Read the approved, published store policy for a topic such as returns, usage \
+                    or shipping. Call this before answering any question about store policies. \
+                    Quote or faithfully summarise only the returned policy; if no approved \
+                    policy is returned, say so and never invent or infer policy terms.""")
+    public String getStorePolicy(
+            @ToolParam(description = "The policy topic, e.g. 'returns', 'usage', 'shipping', "
+                    + "or the visitor's wording such as 'سياسة الاسترجاع'")
+            String topic) {
+
+        try {
+            String language = context == null ? TranslatedNames.currentLanguage() : context.language();
+            return storePolicyLookup.policyFor(topic, language);
+        } catch (Exception e) {
+            log.warn("Store policy lookup unavailable, reporting nothing: {}", e.getMessage());
+            return POLICY_UNAVAILABLE;
         }
     }
 
